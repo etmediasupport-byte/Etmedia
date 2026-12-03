@@ -5,6 +5,22 @@ import { Loader2, ShieldAlert } from "lucide-react";
 interface ProtectedRouteProps {
   children: React.ReactNode;
   requiredRole?: string;
+  /** Gate scanner staff may open this route (only the QR scanner page). */
+  allowScanner?: boolean;
+}
+
+// Gate scanner staff accounts: QR scanner page only
+export const SCANNER_ROLES = ["scanner", "subadmin", "gate_staff"];
+export const isScannerRole = (role?: string | null) => !!role && SCANNER_ROLES.includes(role);
+
+function roleFromToken(token: string | null): string | null {
+  try {
+    const p1 = token?.split(".")[1];
+    if (!p1) return null;
+    return JSON.parse(atob(p1.replace(/-/g, "+").replace(/_/g, "/")))?.role || null;
+  } catch {
+    return null;
+  }
 }
 
 // Helper to check JWT format and expiration
@@ -36,6 +52,7 @@ function isJwtValid(token: string | null): boolean {
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   requiredRole,
+  allowScanner = false,
 }) => {
   const location = useLocation();
   const token = localStorage.getItem("etmedia_admin_token") || localStorage.getItem("et_admin_token");
@@ -43,6 +60,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
   const [verifying, setVerifying] = useState<boolean>(true);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [scannerOnly, setScannerOnly] = useState<boolean>(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -72,6 +90,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
         if (res.ok) {
           const data = await res.json();
           if (data.success && data.admin) {
+            if (isMounted) setScannerOnly(isScannerRole(data.admin.role));
             // Check role if specified
             if (requiredRole && data.admin.role !== requiredRole && data.admin.role !== "super_admin") {
               if (isMounted) {
@@ -100,6 +119,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
       } catch (err) {
         // Fallback: If network is offline but client JWT is valid, grant access
         if (isJwtValid(token)) {
+          if (isMounted) setScannerOnly(isScannerRole(roleFromToken(token)));
           if (isMounted) {
             setIsAuthenticated(true);
             setVerifying(false);
@@ -145,6 +165,11 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   // If not authenticated after verification, redirect to login
   if (!isAuthenticated) {
     return <Navigate to="/admin/login" state={{ from: location }} replace />;
+  }
+
+  // Gate scanner staff can never open the dashboard or other admin pages
+  if (scannerOnly && !allowScanner) {
+    return <Navigate to="/admin/scanner" replace />;
   }
 
   return <>{children}</>;

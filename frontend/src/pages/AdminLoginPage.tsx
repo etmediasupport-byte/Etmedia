@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner";
 
 import { validateEmail } from "@/lib/validation";
+import { isScannerRole } from "@/components/admin/ProtectedRoute";
 
 export default function AdminLoginPage() {
   const navigate = useNavigate();
@@ -55,7 +56,8 @@ export default function AdminLoginPage() {
         localStorage.setItem("etmedia_admin_token", data.token);
         localStorage.setItem("etmedia_admin_user", JSON.stringify(data.admin));
         toast.success(`Welcome back, ${data.admin.name}!`);
-        navigate("/admin/dashboard");
+        // Gate scanner staff go straight to the QR scanner (they have no dashboard access)
+        navigate(isScannerRole(data.admin?.role) ? "/admin/scanner" : "/admin/dashboard");
       } else {
         toast.error(data.message || "Invalid credentials.");
       }

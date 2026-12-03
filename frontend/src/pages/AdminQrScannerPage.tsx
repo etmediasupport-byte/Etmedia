@@ -41,6 +41,7 @@ import {
   downloadBadgeImage,
   downloadBadgePdf,
 } from "@/components/admin/ThermalBadgePassModal";
+import { isScannerRole } from "@/components/admin/ProtectedRoute";
 
 interface Delegate {
   id: string;
@@ -72,6 +73,24 @@ interface AttendanceStats {
 export default function AdminQrScannerPage() {
   const navigate = useNavigate();
   const token = localStorage.getItem("etmedia_admin_token") || "";
+
+  // Gate scanner staff: no dashboard link, only Logout
+  const isScannerStaff = (() => {
+    try {
+      return isScannerRole(JSON.parse(localStorage.getItem("etmedia_admin_user") || "{}")?.role);
+    } catch {
+      return false;
+    }
+  })();
+  const handleScannerLogout = async () => {
+    try {
+      await fetch("/api/admin/logout", { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+    } catch {
+      /* ignore network errors: local session is cleared anyway */
+    }
+    ["etmedia_admin_token", "et_admin_token", "etmedia_admin_user", "et_admin_user"].forEach((k) => localStorage.removeItem(k));
+    navigate("/admin/login", { replace: true });
+  };
 
   // Always open at top of page
   useEffect(() => {
@@ -545,14 +564,25 @@ export default function AdminQrScannerPage() {
       <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-900/90 backdrop-blur-md px-4 sm:px-6 py-3.5 shadow-md">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Link
-              to="/admin/dashboard"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-bold text-slate-300 hover:text-white hover:bg-slate-700 transition-all cursor-pointer shadow-sm"
-            >
-              <ArrowLeft className="h-3.5 w-3.5 text-cyan-400" />
-              <span className="hidden sm:inline">Admin Dashboard</span>
-              <span className="sm:hidden">Back</span>
-            </Link>
+            {isScannerStaff ? (
+              <button
+                type="button"
+                onClick={handleScannerLogout}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-300 hover:text-white hover:bg-rose-500/30 transition-all cursor-pointer shadow-sm"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Logout</span>
+              </button>
+            ) : (
+              <Link
+                to="/admin/dashboard"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-bold text-slate-300 hover:text-white hover:bg-slate-700 transition-all cursor-pointer shadow-sm"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 text-cyan-400" />
+                <span className="hidden sm:inline">Admin Dashboard</span>
+                <span className="sm:hidden">Back</span>
+              </Link>
+            )}
 
             <div className="h-5 w-px bg-slate-700 hidden sm:block" />
 

@@ -1390,10 +1390,11 @@ export default function EventDetailPage() {
 
               <div className="flex gap-5 animate-marquee w-max">
                 {[...sponsorsList, ...sponsorsList].map((sp: any, idx: number) => {
-                  const websiteUrl = sp.url || sp.website || sp.link || "https://google.com";
+                  // Admin saves the link as "websiteUrl"; older data may use url / website / link
+                  const websiteUrl = String(sp.websiteUrl || sp.url || sp.website || sp.link || "").trim();
                   return (
                     <div
-                      key={idx}
+                      key={`${sp.id || sp.name || "sp"}-${idx}`}
                       className="relative group rounded-2xl border border-slate-200/80 bg-white p-5 shadow-2xs hover:shadow-lg hover:border-purple-300 transition-all duration-300 flex flex-col justify-between items-center w-[230px] sm:w-[260px] h-[160px] shrink-0 overflow-hidden"
                     >
                       {/* Top Right Partner Badge */}
@@ -1403,31 +1404,13 @@ export default function EventDetailPage() {
 
                       {/* Center Logo Image / Title */}
                       <div className="h-16 w-full flex items-center justify-center p-1 my-auto">
-                        {sp.logo || sp.image ? (
-                          <img
-                            src={sp.logo || sp.image}
-                            alt={sp.name}
-                            className="max-h-12 max-w-[170px] object-contain group-hover:scale-105 transition-transform duration-300"
-                            onError={(e: any) => {
-                              e.target.onerror = null;
-                              e.target.style.display = "none";
-                              if (e.target.nextSibling) {
-                                e.target.nextSibling.style.display = "block";
-                              }
-                            }}
-                          />
-                        ) : null}
-                        <span
-                          style={{ display: sp.logo || sp.image ? "none" : "block" }}
-                          className="text-base font-black text-slate-900 font-display line-clamp-1"
-                        >
-                          {sp.name}
-                        </span>
+                        <SponsorLogo src={sp.logo || sp.image} name={sp.name} />
                       </div>
 
-                      {/* Bottom Visit Website Link */}
+                      {/* Bottom Visit Website Link (only when a website is set) */}
+                      {websiteUrl ? (
                       <a
-                        href={websiteUrl}
+                        href={/^https?:\/\//i.test(websiteUrl) ? websiteUrl : `https://${websiteUrl}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={(e) => e.stopPropagation()}
@@ -1436,6 +1419,9 @@ export default function EventDetailPage() {
                         <span>Visit Website</span>
                         <ExternalLink className="h-3.5 w-3.5" />
                       </a>
+                      ) : (
+                        <span className="mt-auto h-4" />
+                      )}
                     </div>
                   );
                 })}
@@ -1621,5 +1607,34 @@ export default function EventDetailPage() {
         mode={regMode}
       />
     </div>
+  );
+}
+
+/**
+ * Sponsor / partner logo with a name fallback.
+ * The failed state lives in React (reset whenever src changes), so a logo that failed
+ * for one sponsor never stays hidden when the same card is re-used for another sponsor.
+ */
+function SponsorLogo({ src, name }: { src?: string; name?: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt={name || "Sponsor logo"}
+        loading="lazy"
+        className="max-h-12 max-w-[170px] object-contain group-hover:scale-105 transition-transform duration-300"
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+  return (
+    <span className="text-base font-black text-slate-900 font-display line-clamp-2 text-center">
+      {name}
+    </span>
   );
 }

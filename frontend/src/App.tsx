@@ -200,7 +200,7 @@ export default function App() {
             <Route
               path="/admin/scanner"
               element={
-                <ProtectedRoute>
+                <ProtectedRoute allowScanner>
                   <AdminQrScannerPage />
                 </ProtectedRoute>
               }

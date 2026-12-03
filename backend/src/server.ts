@@ -2612,6 +2612,17 @@ async function verifyAdminToken(token: string): Promise<any | null> {
 const SCANNER_ROLES = new Set(["scanner", "subadmin", "gate_staff"]);
 const FULL_ADMIN_ROLES = ["admin", "super_admin"];
 
+/** Admin API paths a gate scanner account may call (everything else is refused). */
+function isScannerAllowedPath(method: string, p: string): boolean {
+  if (p === "/api/admin/me" && method === "GET") return true;
+  if ((p === "/api/admin/logout" || p === "/api/admin/refresh") && method === "POST") return true;
+  if (p === "/api/admin/checkin/stats" || p === "/api/admin/checkin/search") return method === "GET";
+  if (p === "/api/admin/checkin/scan" || p === "/api/admin/checkin/record-print" || p === "/api/admin/checkin/undo") {
+    return method === "POST";
+  }
+  return false;
+}
+
 let liveActiveUsers = 0;
 
 // Socket.IO real-time event handlers
@@ -2631,7 +2642,8 @@ io.on("connection", (socket) => {
   const joinAdminRoom = async (token: any) => {
     if (typeof token !== "string" || !token) return;
     const admin = await verifyAdminToken(token);
-    if (admin) socket.join(ADMIN_ROOM);
+    // Gate scanner accounts never receive personal-data broadcasts
+    if (admin && !SCANNER_ROLES.has(String(admin.role))) socket.join(ADMIN_ROOM);
   };
   joinAdminRoom((socket.handshake.auth as any)?.token);
   socket.on("admin_auth", (token: any) => {
@@ -2678,16 +2690,12 @@ const authenticateAdmin = async (req: express.Request, res: express.Response, ne
   (req as any).admin = decoded;
   (req as any).adminToken = token;
 
-  // Gate scanner staff: read-only access, plus check-in actions and their own session
+  // Gate scanner staff (scanner / subadmin / gate_staff): QR scanner functions ONLY.
+  // Allowed: check-in scan / search / stats / undo / badge print, and their own session.
+  // Everything else (reading registrations, contacts, payments, exports, any edit or delete) is refused.
   if (SCANNER_ROLES.has(String(decoded.role))) {
-    const p = req.path;
-    const scannerWriteAllowed =
-      p.startsWith("/api/admin/checkin/") || p === "/api/admin/logout" || p === "/api/admin/refresh";
-    if (req.method !== "GET" && !scannerWriteAllowed) {
-      return res.status(403).json({ success: false, message: "Forbidden: Gate scanner accounts cannot modify data." });
-    }
-    if (p.startsWith("/api/admin/users")) {
-      return res.status(403).json({ success: false, message: "Forbidden: Insufficient administrative privileges." });
+    if (!isScannerAllowedPath(req.method, req.path)) {
+      return res.status(403).json({ success: false, message: "Forbidden: Gate scanner accounts can only use the QR scanner." });
     }
   }
   next();
