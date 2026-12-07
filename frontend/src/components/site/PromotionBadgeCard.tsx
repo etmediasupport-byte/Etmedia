@@ -84,6 +84,8 @@ export default function PromotionBadgeCard({
   const [localPhoto, setLocalPhoto] = useState<string>(attendee.photo_url || "");
   const [renderedPosterUri, setRenderedPosterUri] = useState<string>("");
   const [liveEventDetails, setLiveEventDetails] = useState<any>(null);
+  // Full-screen poster view for phones, where "long-press → Save image" is the reliable way to save
+  const [saveOverlayUri, setSaveOverlayUri] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -138,6 +140,7 @@ export default function PromotionBadgeCard({
   }, [attendee.event_slug, template.event_slug, attendee.event_id, template.event_id, cleanEventSlug]);
 
   // Parse highlights
+  const highlightsKey = typeof template.highlights === "string" ? template.highlights : JSON.stringify(template.highlights || null);
   const highlights: string[] = Array.isArray(template.highlights)
     ? template.highlights
     : typeof template.highlights === "string"
@@ -340,13 +343,9 @@ export default function PromotionBadgeCard({
           const img = new Image();
           img.crossOrigin = "anonymous";
           img.onload = () => resolve(img);
-          img.onerror = () => {
-            // Last fallback without crossOrigin
-            const fallback = new Image();
-            fallback.onload = () => resolve(fallback);
-            fallback.onerror = () => resolve(null);
-            fallback.src = src;
-          };
+          // No further fallback: an image loaded without CORS "taints" the canvas, and then the
+          // poster can neither be previewed nor downloaded. Better to draw it without that image.
+          img.onerror = () => resolve(null);
           img.src = src;
         });
     });
@@ -1933,7 +1932,12 @@ export default function PromotionBadgeCard({
         ctx.restore();
 
         // 2. Top-left headline text
-        const cityWord = (rawCandidateCity || venueText.split(",").pop() || "Hyderabad").trim().toUpperCase();
+        // City name only ("Hyderabad", not "Hyderabad, India" or just "India")
+        const cityName =
+          (rawCandidateCity || "").split(",")[0]!.trim() ||
+          venueText.split(",").map((x) => x.trim()).filter((x) => x && !/^india$/i.test(x)).pop() ||
+          "Hyderabad";
+        const cityWord = cityName.toUpperCase();
         ctx.save();
         ctx.textAlign = "left";
         ctx.fillStyle = "#F1F5F9";
@@ -2103,7 +2107,7 @@ export default function PromotionBadgeCard({
         ctx.fillStyle = "#FFFFFF";
         fitFont(dateText, dbW - 66, 24, "600", 14);
         ctx.fillText(dateText, dbX + 52, dbY + 32);
-        const venueShort = venueText.length > 40 ? venueText.split(",").pop()!.trim() : venueText;
+        const venueShort = venueText.length > 26 ? cityName : venueText;
         fitFont(venueShort, dbW - 66, 24, "600", 14);
         ctx.fillText(venueShort, dbX + 52, dbY + 64);
         ctx.restore();
@@ -2586,26 +2590,61 @@ export default function PromotionBadgeCard({
     }
   };
 
-  // Universal Download Handler with URL.createObjectURL for 100% mobile & desktop reliability
+  const dataUriToBlob = (uri: string): Blob | null => {
+    try {
+      const [head, b64] = uri.split(",");
+      const mime = head?.match(/data:([^;]+)/)?.[1] || "image/png";
+      const bin = atob(b64 || "");
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: mime });
+    } catch {
+      return null;
+    }
+  };
+
+  // Download: uses the poster that is already rendered, so the click is still the user's own action
+  // (an extra await here made browsers block the download / new tab). Phones and in-app browsers
+  // (Gmail, WhatsApp, Instagram) often ignore downloads, so there the poster also opens full screen
+  // with a "long-press → Save image" hint.
   const handleDownloadImage = async () => {
-    const res = await generatePosterBlob();
-    if (!res) return null;
+    const fileName = `ETMedia-Promotion-Badge-${attendeeName.toLowerCase().replace(/[^a-z0-9]/g, "-") || "attendee"}.png`;
+    let res: { blob: Blob; file: File; dataUri: string } | null = null;
+    const readyBlob = renderedPosterUri ? dataUriToBlob(renderedPosterUri) : null;
+    if (readyBlob) {
+      res = { blob: readyBlob, file: new File([readyBlob], fileName, { type: "image/png" }), dataUri: renderedPosterUri };
+    } else {
+      res = await generatePosterBlob();
+    }
+    if (!res) {
+      toast.error("Poster is still being prepared. Please wait a moment and try again.");
+      return null;
+    }
 
-    const objectUrl = URL.createObjectURL(res.blob);
-    const downloadLink = document.createElement("a");
-    downloadLink.download = res.file.name;
-    downloadLink.href = objectUrl;
-    downloadLink.target = "_blank";
-    document.body.appendChild(downloadLink);
-    downloadLink.click();
-    setTimeout(() => {
-      try {
-        document.body.removeChild(downloadLink);
-        URL.revokeObjectURL(objectUrl);
-      } catch (e) {}
-    }, 2000);
+    try {
+      const objectUrl = URL.createObjectURL(res.blob);
+      const downloadLink = document.createElement("a");
+      downloadLink.download = fileName;
+      downloadLink.href = objectUrl;
+      downloadLink.rel = "noopener";
+      document.body.appendChild(downloadLink);
+      downloadLink.click();
+      setTimeout(() => {
+        try {
+          document.body.removeChild(downloadLink);
+          URL.revokeObjectURL(objectUrl);
+        } catch (e) {}
+      }, 4000);
+    } catch (e) {
+      console.warn("Direct download failed, showing save view instead:", e);
+    }
 
-    toast.success(`Official Social Media Poster (1080×${isPortraitPoster ? 1528 : 1080} PNG) downloaded successfully!`);
+    const isMobile = typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile|FBAN|FBAV|Instagram|WhatsApp/i.test(navigator.userAgent || "");
+    if (isMobile) {
+      setSaveOverlayUri(res.dataUri);
+    } else {
+      toast.success(`Poster downloaded (1080×${isPortraitPoster ? 1528 : 1080} PNG). Check your Downloads folder.`);
+    }
     return res;
   };
 
@@ -2641,7 +2680,8 @@ export default function PromotionBadgeCard({
     badgeText,
     eventHeading,
     subHeading,
-    highlights,
+    // Compared by content: a new array with the same items must not re-render the poster in a loop
+    highlightsKey,
     ctaText,
     dateText,
     venueText,
@@ -2698,7 +2738,8 @@ export default function PromotionBadgeCard({
           <img
             src={renderedPosterUri}
             alt="Official Delegate Poster Preview"
-            className="w-full h-full object-contain block select-none pointer-events-none"
+            className="w-full h-full object-contain block"
+            title="Long-press (mobile) or right-click to save this poster"
           />
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center bg-slate-50 text-slate-500 p-8 space-y-3">
@@ -3671,20 +3712,51 @@ export default function PromotionBadgeCard({
           <button
             type="button"
             onClick={handleDownloadImage}
-            disabled={exporting}
+            disabled={!renderedPosterUri && exporting}
             className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 hover:from-slate-800 hover:to-slate-700 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg hover:shadow-xl transition-all cursor-pointer disabled:opacity-50 border border-slate-700"
           >
-            {exporting ? (
+            {!renderedPosterUri && exporting ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin text-cyan-400" />
-                <span>Generating High-Res Social Media Poster (1080×1080)...</span>
+                <span>Preparing your poster...</span>
               </>
             ) : (
               <>
                 <Download className="w-4 h-4 text-cyan-400" />
-                <span>Download Official Social Media Poster (1080×1080 PNG)</span>
+                <span>Download My Poster (PNG)</span>
               </>
             )}
+          </button>
+          <p className="text-[11px] text-center text-slate-500 -mt-1">
+            On a phone, if the download does not start: long-press the poster and choose <strong>"Save image"</strong> / <strong>"Add to Photos"</strong>.
+          </p>
+        </div>
+      )}
+
+      {/* Full-screen poster for phones: long-press to save (works in Gmail / WhatsApp / Instagram in-app browsers) */}
+      {saveOverlayUri && (
+        <div
+          className="fixed inset-0 z-[9999] bg-black/90 flex flex-col items-center justify-center p-4 gap-3"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setSaveOverlayUri("")}
+        >
+          <p className="text-white text-sm font-bold text-center max-w-sm">
+            Long-press the poster and tap <span className="text-cyan-300">"Save image"</span> / <span className="text-cyan-300">"Add to Photos"</span>
+          </p>
+          <img
+            src={saveOverlayUri}
+            alt="Your event poster"
+            className="max-h-[78vh] max-w-full rounded-xl shadow-2xl"
+            style={{ WebkitTouchCallout: "default" } as React.CSSProperties}
+            onClick={(e) => e.stopPropagation()}
+          />
+          <button
+            type="button"
+            onClick={() => setSaveOverlayUri("")}
+            className="px-5 py-2 rounded-xl bg-white text-slate-900 text-xs font-black cursor-pointer"
+          >
+            Close
           </button>
         </div>
       )}

@@ -38,27 +38,55 @@ export default function SocialPosterStudioPage() {
     return {};
   })();
 
+  // A pass id in the link (e.g. from the confirmation e-mail) means "show THIS delegate's poster":
+  // their details are loaded from the server below instead of whatever another visit left in localStorage.
+  const urlRegId = (searchParams.get("regId") || "").trim();
+  const storageMatches = !urlRegId || initialStorageData.regId === urlRegId;
+
   const [name, setName] = useState<string>(
     searchParams.get("name") ||
-      initialStorageData.name ||
-      "PRASANNA KUMAR PANDA"
+      (storageMatches ? initialStorageData.name : "") ||
+      "YOUR NAME"
   );
   const [designation, setDesignation] = useState<string>(
     searchParams.get("designation") ||
-      initialStorageData.designation ||
-      "CEO & Founder"
+      (storageMatches ? initialStorageData.designation : "") ||
+      "Your Designation"
   );
   const [organization, setOrganization] = useState<string>(
     searchParams.get("organization") ||
-      initialStorageData.organization ||
-      "ASCEND MEDIA LABS"
+      (storageMatches ? initialStorageData.organization : "") ||
+      "YOUR COMPANY"
   );
   const [photoUrl, setPhotoUrl] = useState<string>(
-    initialStorageData.photoUrl || ""
+    (storageMatches ? initialStorageData.photoUrl : "") || ""
   );
 
-  const regId = searchParams.get("regId") || initialStorageData.regId || "DELEGATE-PASS";
-  const targetSlug = slug || searchParams.get("slug") || initialStorageData.slug || "hr-recall-2k26";
+  const regId = urlRegId || initialStorageData.regId || "DELEGATE-PASS";
+  const [resolvedSlug, setResolvedSlug] = useState<string>("");
+  const targetSlug = slug || searchParams.get("slug") || resolvedSlug || initialStorageData.slug || "hr-recall-2k26";
+
+  // Load the delegate's own details for their poster when the link carries a pass id
+  useEffect(() => {
+    if (!urlRegId) return;
+    let active = true;
+    fetch(`/api/poster-data/${encodeURIComponent(urlRegId)}`)
+      .then((r) => r.json().catch(() => ({})))
+      .then((json: any) => {
+        if (!active || !json?.success || !json.data) return;
+        const d = json.data;
+        if (!searchParams.get("name") && d.name) setName(String(d.name));
+        if (!searchParams.get("designation") && d.designation) setDesignation(String(d.designation));
+        if (!searchParams.get("organization") && d.organization) setOrganization(String(d.organization));
+        if (d.photo_url && !(storageMatches && initialStorageData.photoUrl)) setPhotoUrl(String(d.photo_url));
+        if (!slug && !searchParams.get("slug") && d.event_slug) setResolvedSlug(String(d.event_slug));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlRegId]);
 
   const [eventData, setEventData] = useState<any>(null);
   const [template, setTemplate] = useState<PromotionTemplate | null>(null);

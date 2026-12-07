@@ -491,6 +491,11 @@ async function sendRegistrationConfirmationEmail(data: RegistrationEmailPayload)
   const baseUrl = (process.env.PUBLIC_URL || process.env.SITE_URL || "https://www.executivetalksmedia.in").replace(/\/$/, "");
   const adminScannerUrl = `${baseUrl}/admin/scanner`;
   const adminLoginUrl = `${baseUrl}/admin/login`;
+  // Delegate-facing links: the poster studio (loads this delegate's poster by pass id) and the public event page.
+  // (The /verify-pass page is for gate staff only and shows "Access Restricted" to delegates.)
+  const eventRef = encodeURIComponent(String(data.eventId || "").trim() || "hr-recall-2k26");
+  const posterUrl = `${baseUrl}/events/${eventRef}/social-poster?regId=${encodeURIComponent(regId)}`;
+  const eventPageUrl = `${baseUrl}/events/${eventRef}`;
 
   // Encode pure Secure Gate Token into the QR code
   const qrTokenPayload = `ETM-GATE:${regId}`;
@@ -561,6 +566,7 @@ DELEGATE PASS DETAILS:
 - Event / Summit: ${eventName}
 - Pass ID: ${regId}
 - Official Pass Verification Link: ${baseUrl}/verify-pass/${encodeURIComponent(regId)}
+- Your "I'm Attending" Poster (view & download): ${posterUrl}
 
 VENUE CHECK-IN INSTRUCTION:
 Present the attached official QR code ticket upon arrival at the venue reception desk. Event coordinators will scan your pass using the authorized gate scanner to issue your admission badge.
@@ -736,16 +742,16 @@ www.executivetalksmedia.in
 
             <!-- ONE-CLICK ACTION BUTTONS -->
             <div style="margin-top: 14px;">
-              <a href="${baseUrl}/verify-pass/${encodeURIComponent(regId)}" target="_blank" style="display: inline-block; background: #00A86B; color: #ffffff; padding: 12px 26px; border-radius: 12px; font-weight: 800; font-size: 13px; text-decoration: none; box-shadow: 0 4px 14px rgba(0, 168, 107, 0.35); text-transform: uppercase; margin-bottom: 12px;">
+              <a href="${posterUrl}" target="_blank" style="display: inline-block; background: #00A86B; color: #ffffff; padding: 12px 26px; border-radius: 12px; font-weight: 800; font-size: 13px; text-decoration: none; box-shadow: 0 4px 14px rgba(0, 168, 107, 0.35); text-transform: uppercase; margin-bottom: 12px;">
                 ⬇️ VIEW & DOWNLOAD 1080×1350 POSTER (PNG)
               </a>
               <div style="font-size: 12px; color: #64748b; margin-top: 4px;">
                 <span style="font-weight: 700; color: #1e293b;">Direct Social Share:</span><br/>
-                <a href="https://api.whatsapp.com/send?text=${encodeURIComponent(`I am attending ${eventName}! View my delegate pass and join me: ${baseUrl}/verify-pass/${encodeURIComponent(regId)}`)}" target="_blank" style="display: inline-block; background-color: #25D366; color: #ffffff; padding: 5px 12px; border-radius: 8px; font-weight: 700; text-decoration: none; margin: 4px 2px; font-size: 11px;">WhatsApp</a>
+                <a href="https://api.whatsapp.com/send?text=${encodeURIComponent(`I am attending ${eventName}! Join me: ${eventPageUrl}`)}" target="_blank" style="display: inline-block; background-color: #25D366; color: #ffffff; padding: 5px 12px; border-radius: 8px; font-weight: 700; text-decoration: none; margin: 4px 2px; font-size: 11px;">WhatsApp</a>
                 <a href="https://www.instagram.com/" target="_blank" style="display: inline-block; background: linear-gradient(45deg, #833AB4, #FD1D1D, #F77737); color: #ffffff; padding: 5px 12px; border-radius: 8px; font-weight: 700; text-decoration: none; margin: 4px 2px; font-size: 11px;">Instagram</a>
-                <a href="https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(`${baseUrl}/verify-pass/${encodeURIComponent(regId)}`)}" target="_blank" style="display: inline-block; background-color: #0A66C2; color: #ffffff; padding: 5px 12px; border-radius: 8px; font-weight: 700; text-decoration: none; margin: 4px 2px; font-size: 11px;">LinkedIn</a>
-                <a href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(`${baseUrl}/verify-pass/${encodeURIComponent(regId)}`)}" target="_blank" style="display: inline-block; background-color: #1877F2; color: #ffffff; padding: 5px 12px; border-radius: 8px; font-weight: 700; text-decoration: none; margin: 4px 2px; font-size: 11px;">Facebook</a>
-                <a href="https://twitter.com/intent/tweet?text=${encodeURIComponent(`I am excited to attend ${eventName}!`)}&url=${encodeURIComponent(`${baseUrl}/verify-pass/${encodeURIComponent(regId)}`)}" target="_blank" style="display: inline-block; background-color: #0f172a; color: #ffffff; padding: 5px 12px; border-radius: 8px; font-weight: 700; text-decoration: none; margin: 4px 2px; font-size: 11px;">X (Twitter)</a>
+                <a href="https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(eventPageUrl)}" target="_blank" style="display: inline-block; background-color: #0A66C2; color: #ffffff; padding: 5px 12px; border-radius: 8px; font-weight: 700; text-decoration: none; margin: 4px 2px; font-size: 11px;">LinkedIn</a>
+                <a href="https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(eventPageUrl)}" target="_blank" style="display: inline-block; background-color: #1877F2; color: #ffffff; padding: 5px 12px; border-radius: 8px; font-weight: 700; text-decoration: none; margin: 4px 2px; font-size: 11px;">Facebook</a>
+                <a href="https://twitter.com/intent/tweet?text=${encodeURIComponent(`I am excited to attend ${eventName}!`)}&url=${encodeURIComponent(eventPageUrl)}" target="_blank" style="display: inline-block; background-color: #0f172a; color: #ffffff; padding: 5px 12px; border-radius: 8px; font-weight: 700; text-decoration: none; margin: 4px 2px; font-size: 11px;">X (Twitter)</a>
               </div>
             </div>
           </div>
@@ -1778,7 +1784,14 @@ app.use(
 // --- Body size limits: large uploads only for authenticated admin tools ---
 const LARGE_BODY_PATHS = ["/api/admin/", "/api/promotion-templates"];
 const jsonLarge = express.json({ limit: "50mb" });
-const jsonPublic = express.json({ limit: "15mb" }); // public forms may carry a photo / resume
+const RAZORPAY_WEBHOOK_PATH = "/api/payments/razorpay-webhook";
+const jsonPublic = express.json({
+  limit: "15mb", // public forms may carry a photo / resume
+  // Keep the exact bytes of Razorpay webhooks: their signature is computed over the raw body
+  verify: (req: any, _res, buf) => {
+    if (req.originalUrl && req.originalUrl.split("?")[0] === RAZORPAY_WEBHOOK_PATH) req.rawBody = Buffer.from(buf);
+  },
+});
 const urlencodedPublic = express.urlencoded({ limit: "2mb", extended: true });
 const urlencodedLarge = express.urlencoded({ limit: "50mb", extended: true });
 app.use((req, res, next) => {
@@ -2140,6 +2153,113 @@ async function isFreeRegistrationAllowed(eventId: any, passName: any, couponAppl
  * Confirms with Razorpay that a payment is real and captured/authorized, belongs to the given
  * order, and has not already been used for another registration. Returns the actual amount paid (INR).
  */
+/** Registration id a Razorpay payment was made for: from the checkout notes, else from its order's notes. */
+async function getPaymentRegistrationRef(payment: any): Promise<string> {
+  const fromPayment = payment?.notes?.registration_id;
+  if (fromPayment) return String(fromPayment);
+  if (payment?.order_id && razorpayClient) {
+    try {
+      const order: any = await razorpayClient.orders.fetch(payment.order_id);
+      if (order?.notes?.registration_id) return String(order.notes.registration_id);
+    } catch {
+      /* order lookup is best-effort */
+    }
+  }
+  return "";
+}
+
+/**
+ * Marks a registration as paid after the payment was confirmed with Razorpay itself
+ * (used by the admin "Re-verify payment" tool and the Razorpay webhook), then e-mails the pass.
+ * Never lowers a registration that is already confirmed.
+ */
+async function confirmRegistrationFromRazorpay(
+  registrationId: string,
+  paymentId: string,
+  orderId: string | null,
+  amountPaid: number,
+  source: string
+): Promise<{ ok: boolean; status: string; message: string; emailSent?: boolean; registration?: any }> {
+  if (!pool) return { ok: false, status: "error", message: "Database is not connected." };
+  const existing = await getRegistrationById(registrationId);
+  if (!existing) return { ok: false, status: "not_found", message: "Registration not found." };
+  if (isPaidOrConfirmed(existing)) {
+    return { ok: true, status: "already_confirmed", message: "This registration is already confirmed.", registration: existing };
+  }
+
+  const minimum = await getMinimumLegitAmount(existing.event_id, existing.pass_name, existing.coupon_applied);
+  if (minimum !== null && amountPaid + 1 < minimum) {
+    await pool.query(
+      "UPDATE registrations SET payment_status = 'Paid (Amount Mismatch - Review)', status = 'Pending', payment_id = ?, razorpay_order_id = COALESCE(?, razorpay_order_id), payment_amount = ? WHERE id = ?",
+      [paymentId, orderId, amountPaid, registrationId]
+    );
+    console.warn(`[Razorpay:${source}] Underpayment on ${registrationId}: paid ₹${amountPaid}, minimum ₹${minimum}`);
+    return {
+      ok: false,
+      status: "amount_mismatch",
+      message: `Paid ₹${amountPaid} is less than the pass price (minimum ₹${minimum}). Marked "Amount Mismatch - Review".`,
+    };
+  }
+
+  await pool.query(
+    "UPDATE registrations SET payment_status = 'Paid', status = 'Confirmed', payment_id = ?, razorpay_order_id = COALESCE(?, razorpay_order_id), payment_amount = CASE WHEN ? > 0 THEN ? ELSE payment_amount END WHERE id = ?",
+    [paymentId, orderId, amountPaid, amountPaid, registrationId]
+  );
+  const reg: any = await getRegistrationById(registrationId);
+  let emailSent = false;
+  if (reg) {
+    try {
+      emailSent = await sendRegistrationConfirmationEmail({
+        registrationId: reg.id,
+        firstName: reg.first_name || (reg.name ? reg.name.split(" ")[0] : "Delegate"),
+        lastName: reg.last_name || "",
+        fullName: reg.name,
+        email: reg.email,
+        phone: reg.phone,
+        organization: reg.organization,
+        designation: reg.designation,
+        city: reg.city,
+        country: reg.country || "India",
+        registrationCategory: reg.pass_name || reg.registration_category || "Executive Delegate",
+        registeringCity: reg.registering_city || reg.city || "Hyderabad",
+        referralSource: reg.referral_source || "Online Checkout",
+        eventId: reg.event_id,
+        eventTitle: reg.event_title,
+        paymentStatus: "Paid",
+        paymentId,
+        razorpayOrderId: orderId || reg.razorpay_order_id || "",
+        paymentAmount: Number(reg.payment_amount) || amountPaid,
+        passPrice: Number(reg.pass_price) || 0,
+        gstAmount: Number(reg.gst_amount) || 0,
+        discountAmount: Number(reg.discount_amount) || 0,
+        awardNomination: reg.award_nomination || "No",
+        awardCategory: reg.award_category || "",
+        awardTeamCategory: reg.award_team_category || "",
+        awardNominationFee: Number(reg.award_nomination_fee) || 0,
+        teamAwardNomination: reg.team_award_nomination || "No",
+        teamAwardCategory: reg.team_award_category || "",
+        teamAwardFee: Number(reg.team_award_fee) || 0,
+        orgAwardNomination: reg.org_award_nomination || "No",
+        orgAwardCategory: reg.org_award_category || "",
+        orgAwardFee: Number(reg.org_award_fee) || 0,
+        couponApplied: reg.coupon_applied,
+        createdAt: reg.created_at,
+      } as any);
+    } catch (mailErr: any) {
+      console.error(`[Razorpay:${source}] Confirmation e-mail failed for ${registrationId}:`, mailErr?.message || mailErr);
+    }
+    if (io) {
+      io.to(ADMIN_ROOM).emit("new_registration", {
+        registration: toPublicRegistration(reg),
+        message: `🎉 Payment Confirmed (${source})! ${reg.name} registered for ${reg.event_title}.`,
+      });
+      io.emit("event_payment_updated", { eventId: reg.event_id, registrationId: reg.id, paymentStatus: "Paid" });
+    }
+  }
+  console.log(`[Razorpay:${source}] Registration ${registrationId} confirmed with payment ${paymentId} (₹${amountPaid})`);
+  return { ok: true, status: "confirmed", message: "Payment verified with Razorpay. Registration confirmed.", emailSent, registration: reg };
+}
+
 async function verifyRazorpayPaymentServerSide(
   paymentId: any,
   orderId: any,
@@ -2160,6 +2280,20 @@ async function verifyRazorpayPaymentServerSide(
   }
   if (orderId && payment.order_id && String(payment.order_id) !== String(orderId)) {
     return { ok: false, amount: 0, reason: "Payment does not belong to this order." };
+  }
+  // The payment must be for THIS registration (checkout notes or the order's notes carry its id)
+  const paymentRegRef = await getPaymentRegistrationRef(payment);
+  if (paymentRegRef && registrationId && paymentRegRef !== String(registrationId)) {
+    return { ok: false, amount: 0, reason: "Payment does not belong to this registration." };
+  }
+  // An "authorized" payment is refunded by Razorpay after a few days unless it is captured
+  if (payment.status === "authorized") {
+    try {
+      payment = await razorpayClient.payments.capture(paymentId, payment.amount, payment.currency || "INR");
+      console.log(`[Razorpay] Captured authorized payment ${paymentId}`);
+    } catch (capErr: any) {
+      console.warn(`[Razorpay] Could not capture ${paymentId}:`, capErr?.error?.description || capErr?.message || capErr);
+    }
   }
   if (pool) {
     const [used]: any = await pool.query(
@@ -3006,6 +3140,48 @@ app.get("/api/health", (_req, res) => {
 });
 
 // 1a. Restricted Registration Pass Verification Endpoint (Admin Only)
+// Public poster data for the delegate's own "I'm attending" poster (link in the confirmation e-mail).
+// Only confirmed / paid / approved passes, and only what is printed on the poster anyway
+// (no e-mail, phone, payment or invoice details). Rate limited like other registration lookups.
+app.get("/api/poster-data/:regId", registrationLookupRateLimiter, async (req, res) => {
+  try {
+    const regId = String(req.params.regId || "").trim().slice(0, 80);
+    if (!regId || !pool) return res.status(404).json({ success: false, message: "Pass not found." });
+    let row: any = null;
+    const [regRows]: any = await pool.query(
+      "SELECT id, name, first_name, last_name, designation, organization, photo_url, event_id, event_title, payment_status, status FROM registrations WHERE id = ? LIMIT 1",
+      [regId]
+    );
+    if (regRows && regRows.length > 0) row = regRows[0];
+    if (!row || !isPaidOrConfirmed(row)) {
+      return res.status(404).json({ success: false, message: "Poster is available once your pass is confirmed." });
+    }
+    let eventSlug = "";
+    try {
+      const [evRows]: any = await pool.query("SELECT slug FROM events WHERE id = ? OR slug = ? LIMIT 1", [row.event_id, row.event_id]);
+      if (evRows && evRows.length > 0) eventSlug = evRows[0].slug || "";
+    } catch {
+      /* slug is optional */
+    }
+    return res.json({
+      success: true,
+      data: {
+        regId: row.id,
+        name: row.name || `${row.first_name || ""} ${row.last_name || ""}`.trim(),
+        designation: row.designation || "",
+        organization: row.organization || "",
+        photo_url: typeof row.photo_url === "string" ? row.photo_url : "",
+        event_id: row.event_id || "",
+        event_slug: eventSlug || row.event_id || "",
+        event_title: row.event_title || "",
+      },
+    });
+  } catch (err: any) {
+    console.error("[Poster] poster-data error:", err?.message || err);
+    return res.status(500).json({ success: false, message: "Could not load poster details." });
+  }
+});
+
 app.get("/api/verify-pass/:regId", async (req, res) => {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -3759,7 +3935,9 @@ async function handlePaymentVerification(req: any, res: any) {
       }
     }
 
-    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+    // The payment id is required; the signature is checked when present, but the deciding check is
+    // always the server-side lookup with Razorpay (status, order, registration, amount, reuse).
+    if (!razorpay_payment_id || typeof razorpay_payment_id !== "string") {
       return res.status(400).json({ success: false, message: "Missing Razorpay verification parameters." });
     }
 
@@ -3950,6 +4128,50 @@ async function handlePaymentVerification(req: any, res: any) {
     return res.status(500).json({ success: false, message: err.message || "Error verifying payment signature." });
   }
 }
+
+// Razorpay webhook (backup confirmation): if the buyer closes the browser right after paying,
+// Razorpay still tells the server. Enabled only when RAZORPAY_WEBHOOK_SECRET is set on the server.
+// Razorpay Dashboard → Settings → Webhooks → URL https://executivetalksmedia.in/api/payments/razorpay-webhook,
+// events: payment.captured, payment.authorized, order.paid, and the same secret.
+app.post(RAZORPAY_WEBHOOK_PATH, async (req: any, res) => {
+  const secret = process.env.RAZORPAY_WEBHOOK_SECRET || "";
+  if (!secret) return res.status(503).json({ success: false, message: "Webhook not configured." });
+  const signature = String(req.headers["x-razorpay-signature"] || "");
+  const raw: Buffer | undefined = req.rawBody;
+  if (!signature || !raw) return res.status(400).json({ success: false });
+  const expected = crypto.createHmac("sha256", secret).update(raw).digest("hex");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(signature);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    console.warn("[Razorpay webhook] Invalid signature");
+    return res.status(400).json({ success: false });
+  }
+
+  // Answer quickly; Razorpay retries on errors, and confirmation is idempotent anyway
+  res.json({ success: true });
+  try {
+    const event = String(req.body?.event || "");
+    if (!["payment.captured", "payment.authorized", "order.paid"].includes(event)) return;
+    const paymentEntity = req.body?.payload?.payment?.entity;
+    const paymentId = paymentEntity?.id;
+    if (!paymentId || !razorpayClient) return;
+    // Give the buyer's own browser confirmation a head start, so the pass e-mail is not sent twice
+    await new Promise((r) => setTimeout(r, 20000));
+    const regRef = (await getPaymentRegistrationRef(paymentEntity)) || String(req.body?.payload?.order?.entity?.notes?.registration_id || "");
+    if (!regRef) {
+      console.warn(`[Razorpay webhook] ${paymentId}: no registration id in notes, needs manual review`);
+      return;
+    }
+    const check = await verifyRazorpayPaymentServerSide(paymentId, paymentEntity.order_id || null, regRef);
+    if (!check.ok) {
+      console.warn(`[Razorpay webhook] ${paymentId} for ${regRef} not confirmed: ${check.reason}`);
+      return;
+    }
+    await confirmRegistrationFromRazorpay(regRef, paymentId, check.orderId || null, check.amount, "webhook");
+  } catch (err: any) {
+    console.error("[Razorpay webhook] Processing error:", err?.message || err);
+  }
+});
 
 app.post("/api/payments/verify-payment", handlePaymentVerification);
 app.post("/api/payments/verify", handlePaymentVerification);
@@ -7285,6 +7507,47 @@ async function handleAdminResendEmail(req: any, res: any) {
 
 app.post("/api/admin/registrations/:id/send-email", authenticateAdmin, handleAdminResendEmail);
 app.post("/api/admin/registrations/:id/resend-email", authenticateAdmin, handleAdminResendEmail);
+
+// Admin recovery tool: re-check a stuck payment with Razorpay and confirm the registration if it is genuine.
+// Body: { paymentId?: "pay_..." }. Without a payment id, the registration's saved payment / order is used.
+app.post("/api/admin/registrations/:id/reverify-payment", authenticateAdmin, requireRole(FULL_ADMIN_ROLES), async (req, res) => {
+  try {
+    if (!razorpayClient) {
+      return res.status(503).json({ success: false, message: "Razorpay keys are not configured on the server (check RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET)." });
+    }
+    const reg: any = await getRegistrationById(req.params.id);
+    if (!reg) return res.status(404).json({ success: false, message: "Registration not found." });
+    if (isPaidOrConfirmed(reg)) {
+      return res.json({ success: true, status: "already_confirmed", message: "This registration is already confirmed." });
+    }
+
+    let paymentId = String(req.body?.paymentId || "").trim();
+    if (!paymentId && typeof reg.payment_id === "string" && reg.payment_id.startsWith("pay_")) paymentId = reg.payment_id;
+    // Look for a successful payment on the saved order
+    if (!paymentId && typeof reg.razorpay_order_id === "string" && reg.razorpay_order_id.startsWith("order_")) {
+      try {
+        const list: any = await razorpayClient.orders.fetchPayments(reg.razorpay_order_id);
+        const good = (list?.items || []).find((p: any) => p.status === "captured" || p.status === "authorized");
+        if (good) paymentId = good.id;
+      } catch {
+        /* fall through to the error below */
+      }
+    }
+    if (!paymentId.startsWith("pay_")) {
+      return res.status(400).json({ success: false, message: "Enter the Razorpay Payment ID (starts with pay_) from the Razorpay dashboard or the payment e-mail." });
+    }
+
+    const check = await verifyRazorpayPaymentServerSide(paymentId, null, reg.id);
+    if (!check.ok) {
+      return res.status(400).json({ success: false, message: check.reason || "Razorpay could not confirm this payment." });
+    }
+    const result = await confirmRegistrationFromRazorpay(reg.id, paymentId, check.orderId || null, check.amount, "admin-reverify");
+    return res.status(result.ok ? 200 : 400).json({ success: result.ok, status: result.status, message: result.message, emailSent: result.emailSent });
+  } catch (err: any) {
+    console.error("[Admin] Re-verify payment error:", err);
+    return res.status(500).json({ success: false, message: err?.message || "Failed to re-verify payment." });
+  }
+});
 
 // Admin Delete Single Event Registration
 app.delete("/api/admin/registrations/:id", authenticateAdmin, async (req, res) => {

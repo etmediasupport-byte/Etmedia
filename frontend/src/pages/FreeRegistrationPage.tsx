@@ -885,12 +885,17 @@ export default function FreeRegistrationPage() {
         }),
       });
 
-      const orderData = await res.json();
-      const orderId = orderData?.order?.id || `order_demo_${Date.now()}`;
+      const orderData = await res.json().catch(() => ({}));
+      const orderId: string = orderData?.order?.id || "";
+      const activeKey = String(orderData?.key || "").trim();
+      // Never open checkout without a server order: the payment could not be verified afterwards
+      if (!orderData?.success || !orderId || !activeKey) {
+        toast.error(orderData?.message || "Online payment is temporarily unavailable. Please try again in a few minutes.");
+        setIsProcessingPayment(false);
+        return;
+      }
       setRazorpayOrderId(orderId);
-      if (orderData?.key) setRazorpayActiveKey(orderData.key);
-
-      const activeKey = (orderData?.key || razorpayActiveKey || (import.meta as any).env?.VITE_RAZORPAY_KEY_ID || "rzp_live_Tll7hRUGZhgorS").trim();
+      setRazorpayActiveKey(activeKey);
 
       if (!(window as any).Razorpay) {
         toast.error("Razorpay SDK is loading. Please try again in a few seconds.");
@@ -905,7 +910,7 @@ export default function FreeRegistrationPage() {
         name: "Executive Talks Media",
         description: `${eventData?.title || "Executive Summit"} - Award Nomination Fee (Delegate Pass: Free)`,
         image: "https://www.executivetalksmedia.in/assets/executivetalks-logo.jpeg",
-        order_id: orderId.startsWith("order_demo_") ? undefined : orderId,
+        order_id: orderId,
         prefill: {
           name: `${formData.firstName} ${formData.lastName}`,
           email: formData.workEmail,
@@ -934,8 +939,8 @@ export default function FreeRegistrationPage() {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 razorpay_order_id: response.razorpay_order_id || orderId,
-                razorpay_payment_id: response.razorpay_payment_id || `pay_${Date.now()}`,
-                razorpay_signature: response.razorpay_signature || "simulated_sig",
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature || "",
                 registrationId: activeRegId,
                 passName: "Complimentary VIP Delegate Pass",
                 passPrice: 0,

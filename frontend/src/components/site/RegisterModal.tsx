@@ -419,7 +419,7 @@ export function RegisterModal({ isOpen, onClose, event, mode = "free" }: Registe
   const handleFinalCheckoutAndRegister = async () => {
     setSubmitting(true);
     const pricing = getPricing();
-    const razorpayKey = (import.meta.env as any)["VITE_RAZORPAY_KEY_ID"] || "rzp_live_Tll7hRUGZhgorS";
+    const razorpayKey = (import.meta.env as any)["VITE_RAZORPAY_KEY_ID"] || "";
 
     try {
       if (pricing.totalPayable > 0) {
@@ -431,11 +431,12 @@ export function RegisterModal({ isOpen, onClose, event, mode = "free" }: Registe
           return;
         }
 
-        const activeKey = (paymentConfig?.razorpay_key_id || razorpayKey).trim();
         const logoUrl = typeof window !== "undefined" ? `${window.location.origin}/logo.jpeg` : "/logo.jpeg";
 
-        // Create Order on backend first to get a valid Razorpay order_id
+        // Create the order on the backend first. Checkout is never opened without it,
+        // otherwise the money is taken but the registration cannot be verified / confirmed.
         let razorpayOrderId: string | null = null;
+        let activeKey = "";
         try {
           const orderRes = await fetch("/api/payments/create-order", {
             method: "POST",
@@ -443,15 +444,22 @@ export function RegisterModal({ isOpen, onClose, event, mode = "free" }: Registe
             body: JSON.stringify({
               amount: pricing.totalPayable,
               currency: paymentConfig?.currency || "INR",
-              receipt: `rcpt_${Date.now()}`,
+              receipt: `rcpt_${pendingRegId || Date.now()}`,
+              registrationId: pendingRegId || undefined,
             }),
           });
-          const orderData = await orderRes.json();
+          const orderData = await orderRes.json().catch(() => ({}));
           if (orderData.success && orderData.order?.id) {
             razorpayOrderId = orderData.order.id;
+            activeKey = String(orderData.key || paymentConfig?.razorpay_key_id || razorpayKey || "").trim();
           }
         } catch (oErr) {
           console.warn("Could not pre-create Razorpay order ID:", oErr);
+        }
+        if (!razorpayOrderId || !activeKey) {
+          toast.error("Online payment is temporarily unavailable. Please try again in a few minutes.");
+          setSubmitting(false);
+          return;
         }
 
         // Options for Razorpay Checkout Modal
@@ -462,7 +470,8 @@ export function RegisterModal({ isOpen, onClose, event, mode = "free" }: Registe
           name: "Executive Talks Media Business Intelligence",
           description: `${formData.registrationCategory} Pass: ${currentEvent.title}`,
           image: logoUrl,
-          order_id: razorpayOrderId || undefined,
+          order_id: razorpayOrderId,
+          notes: pendingRegId ? { registration_id: pendingRegId } : undefined,
           prefill: {
             name: `${formData.firstName.trim()} ${formData.lastName.trim()}`,
             email: formData.email.trim(),

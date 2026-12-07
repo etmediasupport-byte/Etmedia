@@ -1228,23 +1228,18 @@ export default function EventRegistrationWizardPage() {
           registrationId,
         }),
       });
-      const data = await res.json();
-      if (data.success && data.order) {
+      const data = await res.json().catch(() => ({}));
+      if (data.success && data.order?.id && data.key) {
         setRazorpayOrderId(data.order.id);
-        if (data.key) {
-          setRazorpayActiveKey(data.key);
-        }
+        setRazorpayActiveKey(data.key);
         setCurrentStep(8);
         window.scrollTo({ top: 0, behavior: "smooth" });
       } else {
-        setRazorpayOrderId(`order_demo_${Date.now()}`);
-        setCurrentStep(8);
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        // Never open checkout without a server order: the payment could not be verified afterwards
+        toast.error(data.message || "Online payment is temporarily unavailable. Please try again in a few minutes.");
       }
     } catch (e) {
-      setRazorpayOrderId(`order_demo_${Date.now()}`);
-      setCurrentStep(8);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      toast.error("Could not start the payment. Please check your internet connection and try again.");
     } finally {
       setIsProcessingPayment(false);
     }
@@ -1257,9 +1252,13 @@ export default function EventRegistrationWizardPage() {
       return;
     }
 
-    setIsProcessingPayment(true);
+    const activeKey = (razorpayActiveKey || "").trim();
+    if (!activeKey || !razorpayOrderId) {
+      toast.error("Payment session expired. Please go back one step and continue again.");
+      return;
+    }
 
-    const activeKey = (razorpayActiveKey || (import.meta as any).env?.VITE_RAZORPAY_KEY_ID || "rzp_live_Tll7hRUGZhgorS").trim();
+    setIsProcessingPayment(true);
 
     const options = {
       key: activeKey,
@@ -1268,7 +1267,7 @@ export default function EventRegistrationWizardPage() {
       name: "Executive Talks Media",
       description: `${eventData?.title || "Executive Summit"} - ${selectedPlan?.name || "Delegate Pass"}${wantsAwardNomination === "Yes" ? " + Award Nomination" : ""}`,
       image: "https://www.executivetalksmedia.in/assets/executivetalks-logo.jpeg",
-      order_id: razorpayOrderId.startsWith("order_demo_") ? undefined : razorpayOrderId,
+      order_id: razorpayOrderId,
       prefill: {
         name: `${formData.firstName} ${formData.lastName}`,
         email: formData.workEmail,
@@ -1296,8 +1295,8 @@ export default function EventRegistrationWizardPage() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               razorpay_order_id: response.razorpay_order_id || razorpayOrderId,
-              razorpay_payment_id: response.razorpay_payment_id || `pay_${Date.now()}`,
-              razorpay_signature: response.razorpay_signature || "simulated_sig",
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature || "",
               registrationId,
               paymentAmount: paymentBreakdown.finalAmount,
               passPrice: paymentBreakdown.passBase,
@@ -1357,7 +1356,7 @@ export default function EventRegistrationWizardPage() {
     }
   };
 
-  const isTestModeKey = (razorpayActiveKey || (import.meta as any).env?.VITE_RAZORPAY_KEY_ID || "rzp_live_Tll7hRUGZhgorS").trim().startsWith("rzp_test_");
+  const isTestModeKey = (razorpayActiveKey || "").trim().startsWith("rzp_test_");
 
   const handleSimulateTestPayment = async () => {
     setIsProcessingPayment(true);

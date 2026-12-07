@@ -3203,6 +3203,44 @@ export default function AdminDashboardPage() {
     }
   };
 
+  // Re-check a stuck online payment with Razorpay and confirm the registration if it is genuine
+  const [reverifyingPaymentId, setReverifyingPaymentId] = useState<string | null>(null);
+  const handleReverifyPayment = async (reg: any) => {
+    const saved = typeof reg?.payment_id === "string" && reg.payment_id.startsWith("pay_") ? reg.payment_id : "";
+    const input = window.prompt(
+      "Razorpay Payment ID (starts with pay_) — copy it from the Razorpay dashboard or the payment e-mail.\nLeave empty to use the payment / order saved on this registration.",
+      saved
+    );
+    if (input === null) return;
+    setReverifyingPaymentId(reg.id);
+    try {
+      const res = await fetch(`/api/admin/registrations/${encodeURIComponent(reg.id)}/reverify-payment`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ paymentId: input.trim() || undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        toast.success(
+          data.status === "already_confirmed"
+            ? "This registration is already confirmed."
+            : `✅ Payment verified with Razorpay. Registration confirmed${data.emailSent ? " and pass e-mailed" : ""}.`
+        );
+        if (data.status !== "already_confirmed") {
+          setSelectedRegDetail((prev: any) => (prev && prev.id === reg.id ? { ...prev, payment_status: "Paid", status: "Confirmed" } : prev));
+          fetchDashboardData();
+        }
+      } else {
+        toast.error(data.message || "Razorpay could not confirm this payment.");
+        if (data.status === "amount_mismatch") fetchDashboardData();
+      }
+    } catch {
+      toast.error("Network error while re-verifying the payment.");
+    } finally {
+      setReverifyingPaymentId(null);
+    }
+  };
+
   const handleUpdateApplicantStatus = (id: string, newStatus: string) => {
     setJobApplications((prev) =>
       prev.map((app) => (app.id === id ? { ...app, status: newStatus } : app))
@@ -24804,6 +24842,24 @@ export default function AdminDashboardPage() {
                 )}
                 <span>{resendingEmailId === selectedRegDetail.id ? "Sending Email..." : "Resend Email & QR Pass"}</span>
               </button>
+
+              {/* Stuck online payment (Dropped / Verification Pending): confirm it with Razorpay */}
+              {!(
+                String(selectedRegDetail.payment_status || "").toLowerCase() === "paid" ||
+                String(selectedRegDetail.payment_status || "").toLowerCase().startsWith("approved") ||
+                String(selectedRegDetail.status || "").toLowerCase() === "confirmed"
+              ) && (
+                <button
+                  type="button"
+                  disabled={reverifyingPaymentId === selectedRegDetail.id}
+                  onClick={() => handleReverifyPayment(selectedRegDetail)}
+                  title="Check this registration's payment with Razorpay and confirm it if the money was received"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 text-amber-600 ${reverifyingPaymentId === selectedRegDetail.id ? "animate-spin" : ""}`} />
+                  <span>{reverifyingPaymentId === selectedRegDetail.id ? "Checking Razorpay..." : "Re-verify Payment"}</span>
+                </button>
+              )}
             </div>
 
             <div className="mt-5 space-y-4 text-xs">
