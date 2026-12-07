@@ -159,6 +159,18 @@ export const TEMPLATE_LAYOUT_PRESETS: {
       footer: "#2E1065",
     },
   },
+  {
+    style: "vip-lanyard-poster",
+    name: "VIP Lanyard Poster – Portrait (4th Image Model)",
+    description: "Portrait A4 poster: blurred event hall background, hand-held lanyard badge with gold clip, I am attending headline, event box, framed photo, hashtag, white footer with Register Now, QR code & Follow Us icons.",
+    tag: "Lanyard Portrait Poster",
+    defaultColors: {
+      primary: "#5B21B6",
+      secondary: "#1E1B4B",
+      accent: "#2563EB",
+      footer: "#2E1A87",
+    },
+  },
 ];
 
 export default function RegisterPromotionBarStudio({
@@ -674,7 +686,7 @@ export default function RegisterPromotionBarStudio({
               LAYOUT DESIGN ENGINE
             </span>
             <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white font-display">
-              5 Distinct Layout Design Structures
+              {TEMPLATE_LAYOUT_PRESETS.length} Distinct Layout Design Structures
             </h2>
           </div>
           <span className="text-xs text-slate-500">

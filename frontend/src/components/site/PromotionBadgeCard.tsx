@@ -195,6 +195,9 @@ export default function PromotionBadgeCard({
 
   // Dynamic values
   const themeStyle = template.theme_style || "hr-recall-emerald";
+  const isPortraitPoster = themeStyle === "vip-lanyard-poster";
+  // Event photo used as the blurred hall background of the portrait poster
+  const posterBackgroundUrl: string = liveEventDetails?.image || liveEventDetails?.about_image || "";
   const topTagline = template.top_tagline || "2,000+ HR PROFESSIONALS ONE BIG GATHERING";
   const badgeText = template.badge_text || "I'M ONE OF THE 2,000+";
   const eventHeading = template.event_heading || "AWARDS & CONNECT HR RECALL 2K26";
@@ -349,6 +352,25 @@ export default function PromotionBadgeCard({
     });
   };
 
+  // Background photo loader that never taints the canvas: if the image cannot be read
+  // (e.g. another site without CORS) it is skipped, so download / share keeps working.
+  const loadImageNoTaint = (src: string): Promise<HTMLImageElement | null> => {
+    if (!src) return Promise.resolve(null);
+    if (src.startsWith("data:") || src.startsWith("blob:")) return loadImage(src);
+    return fetch(src, { mode: "cors" })
+      .then((res) => (res.ok ? res.blob() : Promise.reject(new Error("fetch failed"))))
+      .then(
+        (blob) =>
+          new Promise<HTMLImageElement | null>((resolve) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => resolve(null);
+            img.src = URL.createObjectURL(blob);
+          })
+      )
+      .catch(() => null);
+  };
+
   // =========================================================================
   // HIGH-RESOLUTION 1080x1080px (Universal Square Social Media) CANVAS EXPORTER
   // =========================================================================
@@ -357,17 +379,19 @@ export default function PromotionBadgeCard({
       setExporting(true);
       const canvas = document.createElement("canvas");
       const W = 1080;
-      const H = 1080;
+      // Portrait poster (A4 ratio) for the lanyard poster layout, square for the rest
+      const H = isPortraitPoster ? 1528 : 1080;
       canvas.width = W;
       canvas.height = H;
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("Could not initialize 2D canvas");
 
       // Load logo, QR and user photo safely
-      const [logoImg, qrImg, photoImg] = await Promise.all([
+      const [logoImg, qrImg, photoImg, bgImg] = await Promise.all([
         loadImage(template.custom_logo_url || executivetalksLogo),
         qrDataUrl ? loadImage(qrDataUrl) : Promise.resolve(null),
         localPhoto ? loadImage(localPhoto) : Promise.resolve(null),
+        isPortraitPoster && posterBackgroundUrl ? loadImageNoTaint(posterBackgroundUrl) : Promise.resolve(null),
       ]);
 
       // -----------------------------------------------------------
@@ -1849,6 +1873,571 @@ export default function PromotionBadgeCard({
       }
 
       // -----------------------------------------------------------
+      // TEMPLATE 9: "vip-lanyard-poster" (Portrait "I am attending" lanyard poster, A4 ratio)
+      // Hall photo background, hand-held lanyard badge, white footer with Register / QR / Follow Us
+      // -----------------------------------------------------------
+      else if (themeStyle === "vip-lanyard-poster") {
+        const NAVY = "#1E1B4B";
+        const DEEP = "#2E1A87";
+
+        // Shrinks the font until the text fits the given width
+        const fitFont = (text: string, maxW: number, size: number, weight: string, min = 14): number => {
+          let s = size;
+          ctx.font = `${weight} ${s}px sans-serif`;
+          while (s > min && ctx.measureText(text).width > maxW) {
+            s -= 1;
+            ctx.font = `${weight} ${s}px sans-serif`;
+          }
+          return s;
+        };
+        const coverDraw = (img: HTMLImageElement, x: number, y: number, w: number, h: number) => {
+          const asp = img.width / img.height;
+          let dw = w, dh = h, dx = x, dy = y;
+          if (asp > w / h) {
+            dw = h * asp;
+            dx = x - (dw - w) / 2;
+          } else {
+            dh = w / asp;
+            dy = y - (dh - h) / 2;
+          }
+          ctx.drawImage(img, dx, dy, dw, dh);
+        };
+
+        // 1. Background: blurred event / hall photo with a deep violet tint
+        ctx.fillStyle = "#140A33";
+        ctx.fillRect(0, 0, W, H);
+        if (bgImg) {
+          ctx.save();
+          ctx.filter = "blur(5px) saturate(1.2)";
+          coverDraw(bgImg, -20, -20, W + 40, H + 40);
+          ctx.restore();
+        }
+        ctx.save();
+        const tint = ctx.createLinearGradient(0, 0, W, H);
+        tint.addColorStop(0, bgImg ? "rgba(30, 10, 80, 0.72)" : "#2A0F6B");
+        tint.addColorStop(0.5, bgImg ? "rgba(60, 20, 140, 0.55)" : "#3B1A9A");
+        tint.addColorStop(1, bgImg ? "rgba(20, 8, 60, 0.78)" : "#1A0B4A");
+        ctx.fillStyle = tint;
+        ctx.fillRect(0, 0, W, H);
+        const spot = (bx: number, by: number, br: number, color: string) => {
+          const g = ctx.createRadialGradient(bx, by, 0, bx, by, br);
+          g.addColorStop(0, color);
+          g.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = g;
+          ctx.fillRect(bx - br, by - br, br * 2, br * 2);
+        };
+        spot(330, 60, 120, "rgba(167, 139, 250, 0.45)");
+        spot(1000, 260, 90, "rgba(196, 181, 253, 0.5)");
+        spot(1010, 600, 160, "rgba(129, 140, 248, 0.35)");
+        spot(80, 420, 140, "rgba(147, 51, 234, 0.3)");
+        ctx.restore();
+
+        // 2. Top-left headline text
+        const cityWord = (rawCandidateCity || venueText.split(",").pop() || "Hyderabad").trim().toUpperCase();
+        ctx.save();
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#F1F5F9";
+        ctx.shadowColor = "rgba(0,0,0,0.35)";
+        ctx.shadowBlur = 6;
+        ctx.font = "800 33px sans-serif";
+        ctx.fillText("FIRST TIME", 24, 52);
+        fitFont(`IN ${cityWord}!`, 260, 33, "800");
+        ctx.fillText(`IN ${cityWord}!`, 24, 90);
+        ctx.font = "800 33px sans-serif";
+        ctx.fillText("INDIA'S LARGEST", 24, 128);
+        ctx.fillText("HR GATHERING", 24, 166);
+        ctx.shadowBlur = 0;
+        const ul = ctx.createLinearGradient(24, 0, 230, 0);
+        ul.addColorStop(0, "#A855F7");
+        ul.addColorStop(1, "#EC4899");
+        ctx.strokeStyle = ul;
+        ctx.lineWidth = 4;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(26, 186);
+        ctx.quadraticCurveTo(110, 172, 215, 170);
+        ctx.stroke();
+        ctx.restore();
+
+        // 3. Card geometry
+        const cardX = 156;
+        const cardY = 186;
+        const cardW = 768;
+        const cardH = 1046;
+        const cx = cardX + cardW / 2;
+        const cardR = 34;
+
+        // 4. Hand behind the card (palm + fingers on the left edge)
+        const skin = ctx.createLinearGradient(0, 620, 220, 1250);
+        skin.addColorStop(0, "#F6C9A8");
+        skin.addColorStop(0.5, "#E8A986");
+        skin.addColorStop(1, "#C98462");
+        ctx.save();
+        ctx.fillStyle = skin;
+        ctx.shadowColor = "rgba(0,0,0,0.35)";
+        ctx.shadowBlur = 18;
+        ctx.beginPath();
+        ctx.moveTo(-10, 760);
+        ctx.bezierCurveTo(40, 690, 110, 640, cardX + 30, 630);
+        ctx.lineTo(cardX + 30, 1250);
+        ctx.bezierCurveTo(110, 1260, 40, 1300, -10, 1380);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // 5. Lanyard straps under the card
+        const drawStrap = (topX: number, dir: number) => {
+          ctx.save();
+          ctx.fillStyle = "#F8FAFC";
+          ctx.shadowColor = "rgba(0,0,0,0.3)";
+          ctx.shadowBlur = 10;
+          ctx.beginPath();
+          ctx.moveTo(topX, cardY + cardH - 20);
+          ctx.lineTo(topX + 92, cardY + cardH - 20);
+          ctx.lineTo(topX + 92 + dir * 40, 1360);
+          ctx.lineTo(topX + dir * 40, 1360);
+          ctx.closePath();
+          ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.translate(topX + 46 + dir * 22, cardY + cardH + 55);
+          ctx.rotate(Math.PI / 2 - dir * 0.33);
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#3B0764";
+          ctx.font = "900 22px sans-serif";
+          ctx.fillText("Executive Talks", 0, 8);
+          ctx.restore();
+        };
+        drawStrap(cardX + 85, -1);
+        drawStrap(cardX + cardW - 300, 1);
+
+        // 6. Card body with shadow
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.55)";
+        ctx.shadowBlur = 45;
+        ctx.shadowOffsetY = 20;
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.roundRect(cardX, cardY, cardW, cardH, cardR);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(cardX, cardY, cardW, cardH, cardR);
+        ctx.clip();
+
+        // Purple top zone
+        const topH = 560;
+        const topGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + topH);
+        topGrad.addColorStop(0, "#3B0FA8");
+        topGrad.addColorStop(0.45, "#5B21B6");
+        topGrad.addColorStop(1, "#4C1D95");
+        ctx.fillStyle = topGrad;
+        ctx.fillRect(cardX, cardY, cardW, topH);
+
+        // Flowing line waves (right side), like the reference poster
+        ctx.save();
+        ctx.lineWidth = 1.2;
+        for (let i = 0; i < 26; i++) {
+          const t = i / 25;
+          ctx.strokeStyle = `rgba(${Math.round(140 + 60 * t)}, ${Math.round(120 + 80 * (1 - t))}, 255, ${0.18 + 0.3 * t})`;
+          ctx.beginPath();
+          ctx.moveTo(cardX + 330, cardY + 230 + i * 5);
+          ctx.bezierCurveTo(cardX + 480, cardY + 120 + i * 9, cardX + 600, cardY + 420 - i * 6, cardX + cardW + 10, cardY + 300 + i * 4);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Lanyard slot
+        ctx.fillStyle = "#1E0B4B";
+        ctx.beginPath();
+        ctx.roundRect(cx - 55, cardY + 14, 110, 26, 13);
+        ctx.fill();
+
+        // Logo pill (top-left)
+        const lgX = cardX + 42, lgY = cardY + 16, lgW = 278, lgH = 84;
+        ctx.save();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.shadowColor = "rgba(0,0,0,0.2)";
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.roundRect(lgX, lgY, lgW, lgH, 14);
+        ctx.fill();
+        ctx.restore();
+        if (logoImg) {
+          const s = Math.min((lgW - 24) / logoImg.width, (lgH - 16) / logoImg.height);
+          const lw = logoImg.width * s, lh = logoImg.height * s;
+          ctx.drawImage(logoImg, lgX + (lgW - lw) / 2, lgY + (lgH - lh) / 2, lw, lh);
+        } else {
+          ctx.fillStyle = NAVY;
+          ctx.font = "900 28px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("Executive Talks", lgX + lgW / 2, lgY + 52);
+        }
+
+        // Date & venue box (top-right)
+        const dbW = 292, dbH = 78, dbX = cardX + cardW - dbW - 34, dbY = cardY + 22;
+        ctx.save();
+        ctx.strokeStyle = "rgba(255,255,255,0.9)";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.roundRect(dbX, dbY, dbW, dbH, 14);
+        ctx.stroke();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textAlign = "left";
+        // calendar icon
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(dbX + 18, dbY + 14, 20, 19);
+        ctx.fillRect(dbX + 18, dbY + 14, 20, 5);
+        // pin icon
+        ctx.beginPath();
+        ctx.arc(dbX + 28, dbY + 50, 8, Math.PI, 0);
+        ctx.lineTo(dbX + 28, dbY + 66);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#4C1D95";
+        ctx.beginPath();
+        ctx.arc(dbX + 28, dbY + 50, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#FFFFFF";
+        fitFont(dateText, dbW - 66, 24, "600", 14);
+        ctx.fillText(dateText, dbX + 52, dbY + 32);
+        const venueShort = venueText.length > 40 ? venueText.split(",").pop()!.trim() : venueText;
+        fitFont(venueShort, dbW - 66, 24, "600", 14);
+        ctx.fillText(venueShort, dbX + 52, dbY + 64);
+        ctx.restore();
+
+        // "I am attending"
+        ctx.save();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textAlign = "left";
+        ctx.shadowColor = "rgba(0,0,0,0.25)";
+        ctx.shadowBlur = 8;
+        ctx.font = "800 84px sans-serif";
+        ctx.fillText("I am", cardX + 104, cardY + 182);
+        ctx.fillText("attending", cardX + 104, cardY + 262);
+        ctx.shadowBlur = 0;
+        const ug = ctx.createLinearGradient(cardX + 100, 0, cardX + 400, 0);
+        ug.addColorStop(0, "#A855F7");
+        ug.addColorStop(1, "#EC4899");
+        ctx.strokeStyle = ug;
+        ctx.lineWidth = 6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cardX + 100, cardY + 296);
+        ctx.quadraticCurveTo(cardX + 220, cardY + 276, cardX + 390, cardY + 280);
+        ctx.stroke();
+        ctx.restore();
+
+        // Event box
+        const ebX = cardX + 134, ebY = cardY + 310, ebW = 500, ebH = 200;
+        const ebCx = ebX + ebW / 2;
+        ctx.save();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.shadowColor = "rgba(0,0,0,0.25)";
+        ctx.shadowBlur = 16;
+        ctx.beginPath();
+        ctx.roundRect(ebX, ebY, ebW, ebH, 30);
+        ctx.fill();
+        ctx.restore();
+
+        const rawHeading = (eventHeading || "HR RECALL 2K26").trim();
+        const hasAwardsPrefix = /^AWARDS\s*&\s*CONNECT/i.test(rawHeading);
+        const mainHeading = rawHeading.replace(/^AWARDS\s*&\s*CONNECT\s*/i, "").trim() || "HR RECALL 2K26";
+        ctx.save();
+        ctx.textAlign = "right";
+        ctx.fillStyle = "#111827";
+        ctx.font = "800 22px sans-serif";
+        ctx.fillText(hasAwardsPrefix ? "AWARDS & CONNECT" : "", ebX + ebW - 50, ebY + 38);
+
+        const yearMatch = mainHeading.match(/^(.*?)\s+(\d{4}|\dK\d{2})$/i);
+        const titlePart = (yearMatch ? yearMatch[1] : mainHeading)!.toUpperCase();
+        const yearPart = yearMatch ? yearMatch[2]!.toUpperCase() : "";
+        const words = titlePart.split(/\s+/);
+        ctx.textAlign = "left";
+        const tSize = fitFont(titlePart.replace(/\s+/g, " "), ebW - 70, 74, "900", 28);
+        ctx.font = `900 ${tSize}px sans-serif`;
+        const firstWord = words.length > 1 ? words[0]! : "";
+        const restWords = words.length > 1 ? words.slice(1).join(" ") : titlePart;
+        const fullW = ctx.measureText(firstWord ? `${firstWord}${restWords}` : restWords).width;
+        let tx = ebCx - fullW / 2;
+        const titleY = ebY + 40 + tSize * 0.85;
+        if (firstWord) {
+          const fwGrad = ctx.createLinearGradient(tx, 0, tx + ctx.measureText(firstWord).width, 0);
+          fwGrad.addColorStop(0, "#1D4ED8");
+          fwGrad.addColorStop(1, "#2563EB");
+          ctx.fillStyle = fwGrad;
+          ctx.fillText(firstWord, tx, titleY);
+          tx += ctx.measureText(firstWord).width;
+        }
+        ctx.fillStyle = "#111827";
+        ctx.fillText(restWords, tx, titleY);
+        if (yearPart) {
+          ctx.save();
+          ctx.textAlign = "right";
+          ctx.font = `italic 900 ${Math.round(tSize * 0.72)}px sans-serif`;
+          const yGrad = ctx.createLinearGradient(ebX + ebW - 230, 0, ebX + ebW - 50, 0);
+          yGrad.addColorStop(0, "#1D4ED8");
+          yGrad.addColorStop(1, "#3B82F6");
+          ctx.fillStyle = yGrad;
+          ctx.fillText(yearPart, ebX + ebW - 50, titleY + tSize * 0.68);
+          ctx.restore();
+        }
+        // Subheading: second sentence in blue (e.g. "Remembering 2026. Calling 2027")
+        const sub = subHeading || "";
+        const subParts = sub.match(/^(.*?\.)\s*(.+)$/);
+        ctx.textAlign = "left";
+        const subFont = fitFont(sub, ebW - 50, 25, "600", 14);
+        ctx.font = `600 ${subFont}px sans-serif`;
+        const subW = ctx.measureText(sub).width;
+        let sx = ebCx - subW / 2;
+        const sy = ebY + ebH - 22;
+        if (subParts) {
+          ctx.fillStyle = "#111827";
+          ctx.fillText(subParts[1]! + " ", sx, sy);
+          sx += ctx.measureText(subParts[1]! + " ").width;
+          ctx.fillStyle = "#2563EB";
+          ctx.fillText(subParts[2]!, sx, sy);
+        } else {
+          ctx.fillStyle = "#111827";
+          ctx.fillText(sub, sx, sy);
+        }
+        ctx.restore();
+
+        // White wave separating purple top and white bottom
+        ctx.save();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.moveTo(cardX, cardY + 540);
+        ctx.bezierCurveTo(cardX + 250, cardY + 600, cardX + 520, cardY + 500, cardX + cardW, cardY + 545);
+        ctx.lineTo(cardX + cardW, cardY + cardH);
+        ctx.lineTo(cardX, cardY + cardH);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Photo with purple frame
+        const pX = cardX + 72, pY = cardY + 592, pW = 228, pH = 300;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(pX, pY, pW, pH, 16);
+        ctx.clip();
+        if (photoImg) {
+          coverDraw(photoImg, pX, pY, pW, pH);
+        } else {
+          const av = ctx.createLinearGradient(pX, pY, pX + pW, pY + pH);
+          av.addColorStop(0, "#4C1D95");
+          av.addColorStop(1, "#1E1B4B");
+          ctx.fillStyle = av;
+          ctx.fillRect(pX, pY, pW, pH);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.font = "bold 110px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(attendeeName.charAt(0) || "A", pX + pW / 2, pY + pH / 2 + 38);
+        }
+        ctx.restore();
+        ctx.strokeStyle = "#5B21B6";
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.roundRect(pX, pY, pW, pH, 16);
+        ctx.stroke();
+
+        // Vertical divider
+        const dvX = pX + pW + 18;
+        const dvGrad = ctx.createLinearGradient(0, pY, 0, pY + pH);
+        dvGrad.addColorStop(0, "#4C1D95");
+        dvGrad.addColorStop(1, "#7C3AED");
+        ctx.fillStyle = dvGrad;
+        ctx.fillRect(dvX, pY, 5, pH - 16);
+
+        // Delegate details
+        const infoX = dvX + 30;
+        const infoMaxW = cardX + cardW - 36 - infoX;
+        ctx.save();
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#0F172A";
+        fitFont(attendeeName, infoMaxW, 27, "800", 16);
+        ctx.fillText(attendeeName, infoX, pY + 90);
+        const dsFont = fitFont(attendeeDesignation, infoMaxW, 22, "700", 13);
+        const dsW = Math.min(ctx.measureText(attendeeDesignation).width, infoMaxW);
+        const dsGrad = ctx.createLinearGradient(infoX, 0, infoX + Math.max(dsW, 1), 0);
+        dsGrad.addColorStop(0, "#E11D48");
+        dsGrad.addColorStop(1, "#7C3AED");
+        ctx.fillStyle = dsGrad;
+        ctx.font = `700 ${dsFont}px sans-serif`;
+        ctx.fillText(attendeeDesignation, infoX, pY + 172);
+        ctx.fillStyle = "#1E293B";
+        fitFont(attendeeCompany, infoMaxW, 22, "700", 13);
+        ctx.fillText(attendeeCompany, infoX, pY + 204);
+        ctx.restore();
+
+        // Hashtag
+        const tagSource = (eventHeading || attendee.event_title || cleanEventSlug).replace(/^AWARDS\s*&\s*CONNECT\s*/i, "");
+        const hashtag = `#ETMBI${tagSource.toUpperCase().replace(/[^A-Z0-9]/g, "")}`;
+        ctx.fillStyle = "#0F172A";
+        fitFont(hashtag, cardW - 60, 38, "900", 18);
+        ctx.textAlign = "left";
+        ctx.fillText(hashtag, cardX + 18, pY + pH + 48);
+
+        // Bottom purple wave
+        const bwGrad = ctx.createLinearGradient(cardX, 0, cardX + cardW, 0);
+        bwGrad.addColorStop(0, "#5B21B6");
+        bwGrad.addColorStop(0.6, "#7C3AED");
+        bwGrad.addColorStop(1, "#C026D3");
+        ctx.fillStyle = bwGrad;
+        ctx.beginPath();
+        ctx.moveTo(cardX, cardY + cardH - 105);
+        ctx.bezierCurveTo(cardX + 260, cardY + cardH - 70, cardX + 520, cardY + cardH - 40, cardX + cardW, cardY + cardH - 95);
+        ctx.lineTo(cardX + cardW, cardY + cardH);
+        ctx.lineTo(cardX, cardY + cardH);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,0.35)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cardX, cardY + cardH - 70);
+        ctx.bezierCurveTo(cardX + 260, cardY + cardH - 40, cardX + 520, cardY + cardH - 15, cardX + cardW, cardY + cardH - 65);
+        ctx.stroke();
+
+        ctx.restore(); // release card clip
+
+        // 7. Gold lanyard clip at the top
+        ctx.save();
+        const gold = ctx.createLinearGradient(cx - 60, 0, cx + 60, 0);
+        gold.addColorStop(0, "#7C4A03");
+        gold.addColorStop(0.3, "#F5C451");
+        gold.addColorStop(0.55, "#FFF3B0");
+        gold.addColorStop(0.8, "#D99A1E");
+        gold.addColorStop(1, "#7C4A03");
+        ctx.shadowColor = "rgba(0,0,0,0.5)";
+        ctx.shadowBlur = 14;
+        ctx.shadowOffsetY = 6;
+        ctx.strokeStyle = gold;
+        ctx.lineWidth = 16;
+        ctx.lineJoin = "round";
+        // upper loop
+        ctx.beginPath();
+        ctx.roundRect(cx - 62, 28, 124, 110, 30);
+        ctx.stroke();
+        // stem
+        ctx.fillStyle = gold;
+        ctx.beginPath();
+        ctx.roundRect(cx - 14, -10, 28, 60, 8);
+        ctx.fill();
+        // lower hook through the slot
+        ctx.beginPath();
+        ctx.roundRect(cx - 34, 120, 68, 92, 22);
+        ctx.stroke();
+        ctx.restore();
+
+        // 8. Thumb in front of the card
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.3)";
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = skin;
+        ctx.beginPath();
+        ctx.moveTo(40, 760);
+        ctx.bezierCurveTo(90, 700, 150, 660, cardX + 40, 640);
+        ctx.bezierCurveTo(cardX + 80, 632, cardX + 92, 676, cardX + 62, 700);
+        ctx.bezierCurveTo(cardX + 10, 742, 120, 790, 90, 830);
+        ctx.closePath();
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "rgba(255, 228, 214, 0.85)";
+        ctx.beginPath();
+        ctx.ellipse(cardX + 52, 662, 20, 14, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // 9. White footer: Register Now + contact | QR | Follow Us + socials
+        const fY = 1352;
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, fY, W, H - fY);
+
+        ctx.save();
+        ctx.fillStyle = DEEP;
+        ctx.beginPath();
+        ctx.roundRect(36, fY + 16, 214, 58, 10);
+        ctx.fill();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textAlign = "center";
+        fitFont(ctaText, 190, 24, "500", 14);
+        ctx.fillText(ctaText, 36 + 107, fY + 54);
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#3B2A9E";
+        ctx.font = "800 29px sans-serif";
+        ctx.fillText("For queries & registration:", 24, fY + 118);
+        fitFont(contactEmail, 590, 29, "800", 16);
+        ctx.fillText(contactEmail, 24, fY + 152);
+        ctx.restore();
+
+        if (qrImg) {
+          ctx.drawImage(qrImg, 640, fY + 10, 158, 158);
+        }
+
+        ctx.save();
+        const fbX = 840, fbW = 214;
+        ctx.fillStyle = DEEP;
+        ctx.beginPath();
+        ctx.roundRect(fbX, fY + 18, fbW, 58, 10);
+        ctx.fill();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textAlign = "center";
+        ctx.font = "500 24px sans-serif";
+        ctx.fillText("FOLLOW US ON", fbX + fbW / 2, fY + 56);
+        const iS = 44, iG = 12, iY = fY + 98;
+        let ix = fbX + fbW / 2 - (4 * iS + 3 * iG) / 2;
+        // LinkedIn
+        ctx.fillStyle = "#0A66C2";
+        ctx.beginPath();
+        ctx.roundRect(ix, iY, iS, iS, 8);
+        ctx.fill();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = "900 26px sans-serif";
+        ctx.fillText("in", ix + iS / 2, iY + 32);
+        // Instagram
+        ix += iS + iG;
+        const ig = ctx.createLinearGradient(ix, iY + iS, ix + iS, iY);
+        ig.addColorStop(0, "#F58529");
+        ig.addColorStop(0.5, "#DD2A7B");
+        ig.addColorStop(1, "#8134AF");
+        ctx.fillStyle = ig;
+        ctx.beginPath();
+        ctx.roundRect(ix, iY, iS, iS, 12);
+        ctx.fill();
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(ix + 9, iY + 9, iS - 18, iS - 18, 8);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(ix + iS / 2, iY + iS / 2, 6.5, 0, Math.PI * 2);
+        ctx.stroke();
+        // Facebook
+        ix += iS + iG;
+        ctx.fillStyle = "#1877F2";
+        ctx.beginPath();
+        ctx.arc(ix + iS / 2, iY + iS / 2, iS / 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = "900 30px sans-serif";
+        ctx.fillText("f", ix + iS / 2 + 2, iY + 34);
+        // X
+        ix += iS + iG;
+        ctx.strokeStyle = "#111111";
+        ctx.lineWidth = 4;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(ix + 8, iY + 6);
+        ctx.lineTo(ix + iS - 8, iY + iS - 6);
+        ctx.moveTo(ix + iS - 8, iY + 6);
+        ctx.lineTo(ix + 8, iY + iS - 6);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------
       // TEMPLATE 5: "cyber-tech-conclave" (Electric Cyan Tech Conclave)
       // -----------------------------------------------------------
       else {
@@ -2016,7 +2605,7 @@ export default function PromotionBadgeCard({
       } catch (e) {}
     }, 2000);
 
-    toast.success("Official Social Media Poster (1080×1080 PNG) downloaded successfully!");
+    toast.success(`Official Social Media Poster (1080×${isPortraitPoster ? 1528 : 1080} PNG) downloaded successfully!`);
     return res;
   };
 
@@ -2059,6 +2648,7 @@ export default function PromotionBadgeCard({
     contactEmail,
     template.custom_logo_url,
     qrDataUrl,
+    posterBackgroundUrl,
   ]);
 
   // Social Sharing Handlers (Directly opens social media apps/sites without downloading)
@@ -2098,7 +2688,7 @@ export default function PromotionBadgeCard({
       {/* ============================================================== */}
       <div
         id="promotion-badge-container"
-        className="relative w-full aspect-square max-w-[480px] sm:max-w-[500px] mx-auto rounded-2xl shadow-2xl overflow-hidden font-sans select-none border border-slate-300 bg-white flex flex-col items-center justify-center group"
+        className={`relative w-full ${isPortraitPoster ? "aspect-[1080/1528] max-w-[420px] sm:max-w-[440px]" : "aspect-square max-w-[480px] sm:max-w-[500px]"} mx-auto rounded-2xl shadow-2xl overflow-hidden font-sans select-none border border-slate-300 bg-white flex flex-col items-center justify-center group`}
         style={{
           boxShadow: "0 20px 45px -10px rgba(0,0,0,0.22)",
         }}
