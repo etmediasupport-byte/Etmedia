@@ -22,6 +22,8 @@ import {
 import QRCode from "qrcode";
 import { toast } from "sonner";
 import executivetalksLogo from "@/assets/executivetalks-logo.jpeg";
+import HR_RECALL_LANYARD_POSTER from "@/assets/hr-recall-2k26-lanyard.jpg";
+import LANYARD_POSTER_BLANK from "@/assets/lanyard-poster-blank.jpg";
 
 export interface PromotionTemplate {
   id: string;
@@ -111,6 +113,7 @@ export default function PromotionBadgeCard({
     .replace(/^https?:\/\/[^/]+/i, "")
     .replace(/^\/+|\/+$/g, "")
     .replace(/^events\//i, "");
+
 
   // Auto-fetch the actual event date & venue from API if not fully provided or when defaults are present
   useEffect(() => {
@@ -205,6 +208,20 @@ export default function PromotionBadgeCard({
   const badgeText = template.badge_text || "I'M ONE OF THE 2,000+";
   const eventHeading = template.event_heading || "AWARDS & CONNECT HR RECALL 2K26";
   const subHeading = template.sub_heading || "Remembering 2026. Calling 2027";
+
+  // Lanyard poster (Design 9): a global template carries HR Recall's heading, so for other events the
+  // card shows that event's own title. An event-specific template keeps its own heading.
+  const templateIsForThisEvent =
+    (!!template.event_id && template.event_id !== "all") || (!!template.event_slug && template.event_slug !== "all");
+  const actualEventTitle = String(liveEventDetails?.title || attendee.event_title || "").trim();
+  const actualEventRefs = [liveEventDetails?.slug, liveEventDetails?.title, attendee.event_slug, attendee.event_id, attendee.event_title]
+    .map((v) => String(v || "").trim())
+    .filter((v) => v && v !== "all");
+  const isHrRecallEvent = (actualEventRefs.length ? actualEventRefs : [eventHeading, cleanEventSlug]).some((v) =>
+    /hr[\s_-]*recall/i.test(v)
+  );
+  const lanyardHeading = (templateIsForThisEvent && template.event_heading) || actualEventTitle || eventHeading;
+  const lanyardSubHeading = templateIsForThisEvent ? template.sub_heading || "" : actualEventTitle ? "" : subHeading;
   const ctaText = template.cta_text || "REGISTER NOW";
 
   // Prioritize attendee's specific event date/venue, then fetched live event details, then template, then defaults
@@ -386,11 +403,12 @@ export default function PromotionBadgeCard({
       if (!ctx) throw new Error("Could not initialize 2D canvas");
 
       // Load logo, QR and user photo safely
-      const [logoImg, qrImg, photoImg, bgImg] = await Promise.all([
+      const [logoImg, qrImg, photoImg, bgImg, lanyardArtImg] = await Promise.all([
         loadImage(template.custom_logo_url || executivetalksLogo),
         qrDataUrl ? loadImage(qrDataUrl) : Promise.resolve(null),
         localPhoto ? loadImage(localPhoto) : Promise.resolve(null),
         isPortraitPoster && posterBackgroundUrl ? loadImageNoTaint(posterBackgroundUrl) : Promise.resolve(null),
+        isPortraitPoster ? loadImageNoTaint(isHrRecallEvent ? HR_RECALL_LANYARD_POSTER : LANYARD_POSTER_BLANK) : Promise.resolve(null),
       ]);
 
       // -----------------------------------------------------------
@@ -1872,8 +1890,272 @@ export default function PromotionBadgeCard({
       }
 
       // -----------------------------------------------------------
+      // TEMPLATE 9: the original lanyard artwork (real hand, clip, straps, hall), with the delegate's
+      // photo in its frame and name / designation / company right of the divider. HR Recall 2K26 uses
+      // it as it is; for other events the printed event details are replaced with that event's.
+      // -----------------------------------------------------------
+      else if (themeStyle === "vip-lanyard-poster" && lanyardArtImg) {
+        if (isHrRecallEvent) {
+          ctx.drawImage(lanyardArtImg, 0, 0, W, H);
+        } else {
+          // The event-neutral version of the artwork (headline, date, event box, hashtag and QR removed);
+          // the text is drawn at the artwork's own size, so positions are the ones measured on it.
+          const AW = lanyardArtImg.width, AH = lanyardArtImg.height;
+          const base = document.createElement("canvas");
+          base.width = AW;
+          base.height = AH;
+          const b = base.getContext("2d")!;
+          b.drawImage(lanyardArtImg, 0, 0);
+          // Measured on 1131 x 1600; scale in case the file is re-exported at another size
+          const sx = AW / 1131, sy = AH / 1600;
+
+          const cityName =
+            (rawCandidateCity || "").split(",")[0]!.trim() ||
+            venueText.split(",").map((x) => x.trim()).filter((x) => x && !/^india$/i.test(x)).pop() ||
+            "";
+          const fit = (text: string, maxW: number, size: number, weight: string, min = 12): number => {
+            let s = size;
+            b.font = `${weight} ${s}px sans-serif`;
+            while (s > min && b.measureText(text).width > maxW) {
+              s -= 1;
+              b.font = `${weight} ${s}px sans-serif`;
+            }
+            return s;
+          };
+
+          // 1. Date / venue box (the blank artwork keeps its border and icons)
+          b.save();
+          b.fillStyle = "#FFFFFF";
+          b.textAlign = "left";
+          b.textBaseline = "middle";
+          fit(dateText, 222 * sx, Math.round(26 * sx), "600");
+          b.fillText(dateText, 695 * sx, 239 * sy);
+          const venueLine = cityName || venueText;
+          fit(venueLine, 222 * sx, Math.round(26 * sx), "600");
+          b.fillText(venueLine, 695 * sx, 273 * sy);
+          b.restore();
+
+          // 2. Event box (white, 297..829 x 497..707): this event's heading and subheading
+          const ebX = 297 * sx, ebY = 497 * sy, ebW = 532 * sx, ebH = 210 * sy;
+          b.save();
+          const rawHeading = (lanyardHeading || "").trim();
+          const hasPrefix = /^AWARDS\s*&\s*CONNECT/i.test(rawHeading);
+          const mainHeading = rawHeading.replace(/^AWARDS\s*&\s*CONNECT\s*/i, "").trim().toUpperCase();
+          const ebCx = ebX + ebW / 2;
+          const innerW = ebW - 70 * sx;
+          if (hasPrefix) {
+            b.fillStyle = "#111827";
+            b.textAlign = "right";
+            b.textBaseline = "alphabetic";
+            b.font = `800 ${Math.round(22 * sx)}px sans-serif`;
+            b.fillText("AWARDS & CONNECT", ebX + ebW - 40 * sx, ebY + 44 * sy);
+          }
+          const sub = (lanyardSubHeading || "").trim();
+          const top = ebY + (hasPrefix ? 56 : 28) * sy;
+          const bottom = ebY + ebH - (sub ? 52 : 24) * sy;
+          // Title in 1, 2 or 3 lines: whichever split allows the largest font in the box
+          const words = mainHeading.split(/\s+/).filter(Boolean);
+          const splits: string[][] = [[mainHeading]];
+          for (let i = 1; i < words.length; i++) {
+            splits.push([words.slice(0, i).join(" "), words.slice(i).join(" ")]);
+            for (let j = i + 1; j < words.length; j++)
+              splits.push([words.slice(0, i).join(" "), words.slice(i, j).join(" "), words.slice(j).join(" ")]);
+          }
+          b.font = "900 100px sans-serif";
+          const bestByCount: { lines: string[]; size: number }[] = [];
+          for (const lines of splits) {
+            const widest = Math.max(...lines.map((l) => b.measureText(l).width));
+            const size = Math.min((100 * innerW) / Math.max(widest, 1), (bottom - top) / (lines.length * 1.08), 70 * sx);
+            const cur = bestByCount[lines.length];
+            if (!cur || size > cur.size) bestByCount[lines.length] = { lines, size };
+          }
+          // Fewer lines unless more lines give a clearly larger font
+          let chosen = bestByCount[1]!;
+          for (const n of [2, 3]) {
+            const c = bestByCount[n];
+            if (c && c.size > chosen.size * 1.12) chosen = c;
+          }
+          const titleLines = chosen.lines;
+          const tSize = Math.max(12, Math.floor(chosen.size));
+          const lineH = tSize * 1.08;
+          let ty = top + (bottom - top - lineH * titleLines.length) / 2 + tSize * 0.86;
+          b.textAlign = "center";
+          b.textBaseline = "alphabetic";
+          b.font = `900 ${tSize}px sans-serif`;
+          if (titleLines.length === 1 && words.length > 1) {
+            // Like the artwork's "HR RECALL": first word blue, the rest dark
+            const first = `${words[0]} `;
+            const rest = words.slice(1).join(" ");
+            const fw = b.measureText(first).width;
+            const startX = ebCx - (fw + b.measureText(rest).width) / 2;
+            b.textAlign = "left";
+            b.fillStyle = "#1D4ED8";
+            b.fillText(first, startX, ty);
+            b.fillStyle = "#111827";
+            b.fillText(rest, startX + fw, ty);
+          } else {
+            titleLines.forEach((line, i) => {
+              b.fillStyle = i === 0 ? "#1D4ED8" : "#111827";
+              b.fillText(line, ebCx, ty);
+              ty += lineH;
+            });
+          }
+          if (sub) {
+            const subParts = sub.match(/^(.*?\.)\s*(.+)$/);
+            const sSize = fit(sub, innerW, Math.round(25 * sx), "600", 12);
+            b.font = `600 ${sSize}px sans-serif`;
+            const sw = b.measureText(sub).width;
+            let sxp = ebCx - sw / 2;
+            const sYp = ebY + ebH - 26 * sy;
+            b.textAlign = "left";
+            if (subParts) {
+              b.fillStyle = "#111827";
+              b.fillText(subParts[1]! + " ", sxp, sYp);
+              sxp += b.measureText(subParts[1]! + " ").width;
+              b.fillStyle = "#2563EB";
+              b.fillText(subParts[2]!, sxp, sYp);
+            } else {
+              b.fillStyle = "#111827";
+              b.fillText(sub, sxp, sYp);
+            }
+          }
+          b.restore();
+
+          // 3. Hashtag under the photo
+          const tagSource = (lanyardHeading || cleanEventSlug).replace(/^AWARDS\s*&\s*CONNECT\s*/i, "");
+          const tagFull = tagSource.toUpperCase().replace(/[^A-Z0-9]/g, "");
+          // Long titles become initials + year, e.g. "Procurement Leadership Summit & Excellence Awards 2026" -> PLSEA2026
+          const tagWords = tagSource.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+          const tagShort =
+            tagWords.filter((w) => !/^\d/.test(w)).map((w) => w[0]).join("") + tagWords.filter((w) => /^\d/.test(w)).join("");
+          const hashtag = `#ETMBI${tagFull.length > 22 ? tagShort : tagFull}`;
+          b.save();
+          b.textAlign = "left";
+          b.textBaseline = "middle";
+          fit(hashtag, 760 * sx, Math.round(36 * sx), "900", 14);
+          b.fillStyle = "#1E1B4B";
+          b.fillText(hashtag, 181 * sx, 1161 * sy);
+          b.restore();
+
+          // 4. QR code in the footer: this event's registration link
+          if (qrImg) {
+            b.drawImage(qrImg, 672 * sx, 1427 * sy, 167 * sx, 167 * sx);
+          }
+
+          ctx.drawImage(base, 0, 0, W, H);
+        }
+        // Positions measured on the 1131 x 1600 artwork, scaled to the canvas
+        const k = W / lanyardArtImg.width;
+        const kY = H / lanyardArtImg.height;
+
+        // Photo inside the purple frame (frame line stays visible around it)
+        const pX = 243 * k, pY = 819 * kY, pW = 224 * k, pH = 304 * kY;
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(pX, pY, pW, pH, 14 * k);
+        ctx.clip();
+        if (photoImg) {
+          const asp = photoImg.width / photoImg.height;
+          let dw = pW, dh = pH, dx = pX, dy = pY;
+          if (asp > pW / pH) {
+            dw = pH * asp;
+            dx = pX - (dw - pW) / 2;
+          } else {
+            dh = pW / asp;
+            dy = pY - (dh - pH) / 2;
+          }
+          ctx.drawImage(photoImg, dx, dy, dw, dh);
+        } else {
+          ctx.fillStyle = "#EDE9FE";
+          ctx.fillRect(pX, pY, pW, pH);
+          ctx.fillStyle = "#4C1D95";
+          ctx.font = `800 ${Math.round(110 * k)}px sans-serif`;
+          ctx.textAlign = "center";
+          ctx.fillText((attendeeName.trim().charAt(0) || "A").toUpperCase(), pX + pW / 2, pY + pH / 2 + 38 * k);
+        }
+        ctx.restore();
+
+        // Delegate details right of the divider
+        const infoX = 512 * k;
+        const infoMaxW = (945 - 512) * k;
+        const areaTop = 818 * kY, areaBottom = 1109 * kY;
+        const wrap = (text: string, font: string, maxLines: number): string[] => {
+          ctx.font = font;
+          const words = text.split(/\s+/).filter(Boolean);
+          const lines: string[] = [];
+          let cur = "";
+          for (const w of words) {
+            const next = cur ? `${cur} ${w}` : w;
+            if (ctx.measureText(next).width <= infoMaxW || !cur) cur = next;
+            else {
+              lines.push(cur);
+              cur = w;
+            }
+          }
+          if (cur) lines.push(cur);
+          if (lines.length > maxLines) {
+            const kept = lines.slice(0, maxLines);
+            let last = kept[maxLines - 1]!;
+            while (last.length > 1 && ctx.measureText(`${last}…`).width > infoMaxW) last = last.slice(0, -1);
+            kept[maxLines - 1] = `${last.trimEnd()}…`;
+            return kept;
+          }
+          return lines;
+        };
+        // Pick the largest name size that fits in two lines
+        let nameSize = Math.round(46 * k);
+        let nameLines = wrap(attendeeName, `900 ${nameSize}px sans-serif`, 2);
+        while (nameSize > 26 * k && nameLines.some((l) => ctx.measureText(l).width > infoMaxW)) {
+          nameSize -= 2;
+          nameLines = wrap(attendeeName, `900 ${nameSize}px sans-serif`, 2);
+        }
+        const desigSize = Math.round(28 * k);
+        const compSize = Math.round(28 * k);
+        const desigLines = attendeeDesignation ? wrap(attendeeDesignation, `700 ${desigSize}px sans-serif`, 2) : [];
+        const compLines = attendeeCompany ? wrap(attendeeCompany, `800 ${compSize}px sans-serif`, 2) : [];
+        const nameLH = nameSize * 1.12, desigLH = desigSize * 1.3, compLH = compSize * 1.3;
+        const accentGap = 34 * k;
+        const blockH =
+          nameLines.length * nameLH + accentGap + desigLines.length * desigLH + (compLines.length ? 8 * k : 0) + compLines.length * compLH;
+        let ty = areaTop + Math.max(0, (areaBottom - areaTop - blockH) / 2);
+
+        ctx.save();
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = "#1E1B4B";
+        ctx.font = `900 ${nameSize}px sans-serif`;
+        for (const l of nameLines) {
+          ctx.fillText(l, infoX, ty);
+          ty += nameLH;
+        }
+        // Purple-to-pink accent, matching the underline in the artwork
+        const acc = ctx.createLinearGradient(infoX, 0, infoX + 120 * k, 0);
+        acc.addColorStop(0, "#5B21B6");
+        acc.addColorStop(1, "#D946EF");
+        ctx.fillStyle = acc;
+        ctx.beginPath();
+        ctx.roundRect(infoX, ty + 10 * k, 120 * k, 6 * k, 3 * k);
+        ctx.fill();
+        ty += accentGap;
+        ctx.fillStyle = "#6D28D9";
+        ctx.font = `700 ${desigSize}px sans-serif`;
+        for (const l of desigLines) {
+          ctx.fillText(l, infoX, ty);
+          ty += desigLH;
+        }
+        if (compLines.length) ty += 8 * k;
+        ctx.fillStyle = "#334155";
+        ctx.font = `800 ${compSize}px sans-serif`;
+        for (const l of compLines) {
+          ctx.fillText(l, infoX, ty);
+          ty += compLH;
+        }
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------
       // TEMPLATE 9: "vip-lanyard-poster" (Portrait "I am attending" lanyard poster, A4 ratio)
-      // Hall photo background, hand-held lanyard badge, white footer with Register / QR / Follow Us
+      // Drawn version for events without their own artwork
       // -----------------------------------------------------------
       else if (themeStyle === "vip-lanyard-poster") {
         const NAVY = "#1E1B4B";
@@ -2682,6 +2964,9 @@ export default function PromotionBadgeCard({
     subHeading,
     // Compared by content: a new array with the same items must not re-render the poster in a loop
     highlightsKey,
+    isHrRecallEvent,
+    lanyardHeading,
+    lanyardSubHeading,
     ctaText,
     dateText,
     venueText,
