@@ -1817,6 +1817,21 @@ const apiRateLimiter = rateLimit({
   max: 1000, // Increased limit for responsive client interactions
   standardHeaders: true,
   legacyHeaders: false,
+  // Signed-in admin / staff traffic (dashboard polling, bulk e-mails, imports) is not counted:
+  // the token is signed with JWT_SECRET, so it cannot be faked to dodge the limit.
+  // Login and public form limiters still apply separately.
+  skip: (req: any) => {
+    const h = String(req.headers?.authorization || "");
+    if (!h.startsWith("Bearer ")) return false;
+    const token = h.slice(7).trim();
+    if (!token || revokedTokens.has(tokenFingerprint(token))) return false;
+    try {
+      jwt.verify(token, JWT_SECRET);
+      return true;
+    } catch {
+      return false;
+    }
+  },
   message: { success: false, message: "Too many requests from this IP, please try again after 15 minutes." },
 });
 

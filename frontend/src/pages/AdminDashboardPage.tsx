@@ -4268,23 +4268,53 @@ export default function AdminDashboardPage() {
           return;
         }
 
+        // Header names in real sheets vary a lot ("Mail id", "E-mail ID", "Mobile No", "Compnay"...).
+        // Compare headers with spaces / punctuation removed, then fall back to a "contains" match.
+        const normHeader = (s: string) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const EMAIL_IN_TEXT = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+
         const mapped = rawRows.map((row: any, idx: number) => {
-          const getVal = (keys: string[]) => {
+          const rowKeys = Object.keys(row);
+          const cell = (k: string) => {
+            const v = row[k];
+            return v === undefined || v === null ? "" : String(v).trim();
+          };
+          const getVal = (keys: string[], containsAny: string[] = []) => {
             for (const k of keys) {
-              const foundKey = Object.keys(row).find((rk) => rk.trim().toLowerCase() === k.toLowerCase());
-              if (foundKey && row[foundKey] !== undefined && row[foundKey] !== null && String(row[foundKey]).trim() !== "") {
-                return String(row[foundKey]).trim();
-              }
+              const nk = normHeader(k);
+              const foundKey = rowKeys.find((rk) => normHeader(rk) === nk);
+              if (foundKey && cell(foundKey) !== "") return cell(foundKey);
+            }
+            for (const part of containsAny) {
+              const foundKey = rowKeys.find((rk) => normHeader(rk).includes(part) && cell(rk) !== "");
+              if (foundKey) return cell(foundKey);
             }
             return "";
           };
 
-          const name = getVal(["full name", "name", "delegate name", "candidate name", "first name"]);
-          const email = getVal(["email", "work email", "official email", "email address", "mail"]);
-          const phone = getVal(["phone", "mobile", "contact", "phone number", "mobile number", "contact number"]);
-          const company = getVal(["company", "organization", "company name", "org", "organisation"]);
-          const designation = getVal(["designation", "role", "title", "job title", "position"]);
-          const city = getVal(["city", "location", "registering city"]);
+          const name = getVal(["full name", "name", "delegate name", "candidate name", "first name", "participant name", "attendee name", "delegate", "candidate"]);
+          let email = getVal(
+            ["email", "work email", "official email", "email address", "mail", "mail id", "email id", "e-mail", "e-mail id", "mail address", "official mail id"],
+            ["mail"]
+          );
+          // Pull the address out of values like "mailto:x@y.com" or "Name <x@y.com>"
+          const emailMatch = email.match(EMAIL_IN_TEXT);
+          if (emailMatch) email = emailMatch[0];
+          if (!emailMatch) {
+            // Last resort: any cell in the row that holds an e-mail address
+            const anyEmail = rowKeys.map(cell).find((v) => EMAIL_IN_TEXT.test(v));
+            if (anyEmail) email = anyEmail.match(EMAIL_IN_TEXT)![0];
+          }
+          const phone = getVal(
+            ["phone", "mobile", "contact", "phone number", "mobile number", "contact number", "mobile no", "phone no", "contact no", "whatsapp", "whatsapp number", "cell"],
+            ["mobile", "phone", "whatsapp", "contactno", "contactnumber"]
+          );
+          const company = getVal(
+            ["company", "organization", "company name", "org", "organisation", "compnay", "comapny", "company/organization", "firm", "employer"],
+            ["compan", "compn", "comap", "organi", "organis"]
+          );
+          const designation = getVal(["designation", "role", "title", "job title", "position"], ["design", "jobtitle", "position"]);
+          const city = getVal(["city", "location", "registering city"], ["city", "location"]);
           const eventName = getVal(["event", "event name", "summit", "event title", "summit name"]);
           const passTier = getVal(["pass category", "pass", "tier", "category", "pass tier", "pass name"]);
           const payStatus = getVal(["payment status", "status", "payment"]);
