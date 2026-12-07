@@ -79,6 +79,7 @@ export default function RegistrationSuccessPage() {
   const [regDetails, setRegDetails] = useState<any>(null);
   const [eventData, setEventData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [regNotFound, setRegNotFound] = useState(false);
   const [activeView, setActiveView] = useState<"pass" | "invoice" | "promotion">("pass");
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string>("");
   const [globalInvoiceEnabled, setGlobalInvoiceEnabled] = useState<boolean | null>(null);
@@ -160,7 +161,7 @@ export default function RegistrationSuccessPage() {
   }, [canShowInvoice, activeView]);
 
   useEffect(() => {
-    const fetchRegistrationData = async () => {
+    const fetchRegistrationData = async (attempt = 1): Promise<void> => {
       try {
         const res = await fetch(`/api/registrations/${encodeURIComponent(regId)}`);
         if (res.ok) {
@@ -192,40 +193,14 @@ export default function RegistrationSuccessPage() {
         console.warn("Registration API fetch error:", err);
       }
 
-      // Default fallback if offline or sample demo
-      const fallbackEv = defaultEvents[0] || {
-        city: "Hyderabad",
-        title: "HR Leadership Conclave 2026",
-        date: "24 October 2026",
-        time: "09:00 AM — 06:00 PM",
-        venue: "Manjeera Trinity Convention, KPHB",
-      };
-      const matchedEv =
-        defaultEvents.find(
-          (e) =>
-            (e.slug || "").toLowerCase() === (slug || "").toLowerCase() ||
-            (e.title || "").toLowerCase().includes((slug || "").toLowerCase().replace(/-/g, " "))
-        ) || fallbackEv;
+      // Right after payment the record can take a moment to appear: retry a few times
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, 1500));
+        return fetchRegistrationData(attempt + 1);
+      }
 
-      setRegDetails({
-        id: regId,
-        name: "Sai Doddi",
-        email: "sairamadoddi@gmail.com",
-        phone: "+91 98765 43210",
-        organization: "Sai Rama Doddi Enterprise",
-        designation: "Java Architect / Director",
-        city: matchedEv.city || "Hyderabad",
-        country: "India",
-        event_title: matchedEv.title || "HR Leadership Conclave 2026",
-        pass_name: "Gold Pass",
-        pass_price: 5999,
-        payment_amount: 7079,
-        gst_amount: 1080,
-        payment_status: "Paid",
-        payment_id: `pay_${Date.now().toString().slice(-8)}`,
-        created_at: new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }),
-      });
-      setEventData(matchedEv);
+      // Never show a made-up (demo) delegate or a fake "Paid" pass: tell the visitor plainly instead
+      setRegNotFound(true);
       setLoading(false);
     };
 
@@ -340,6 +315,31 @@ export default function RegistrationSuccessPage() {
         <p className="text-sm font-bold text-slate-700">
           Generating Official Executive Pass & Invoice...
         </p>
+      </div>
+    );
+  }
+
+  if (regNotFound) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center text-slate-900 px-6 pt-24 font-sans">
+        <div className="max-w-md w-full rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-lg space-y-3">
+          <h1 className="text-lg font-black">We could not find this pass</h1>
+          <p className="text-sm text-slate-600">
+            Pass ID <span className="font-mono font-bold">{regId || "—"}</span> was not found. If you have just paid, your
+            confirmation e-mail will arrive shortly. For help, write to{" "}
+            <a className="font-bold text-cyan-700 underline" href="mailto:registration@executivetalksmedia.in">
+              registration@executivetalksmedia.in
+            </a>{" "}
+            with your payment ID.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-black cursor-pointer"
+          >
+            Try again
+          </button>
+        </div>
       </div>
     );
   }

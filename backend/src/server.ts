@@ -496,6 +496,7 @@ async function sendRegistrationConfirmationEmail(data: RegistrationEmailPayload)
   const eventRef = encodeURIComponent(String(data.eventId || "").trim() || "hr-recall-2k26");
   const posterUrl = `${baseUrl}/events/${eventRef}/social-poster?regId=${encodeURIComponent(regId)}`;
   const eventPageUrl = `${baseUrl}/events/${eventRef}`;
+  const promoStyle = await getActivePromotionStyle(data.eventId);
 
   // Encode pure Secure Gate Token into the QR code
   const qrTokenPayload = `ETM-GATE:${regId}`;
@@ -696,54 +697,24 @@ www.executivetalksmedia.in
           </div>
           ` : ""}
 
-          <!-- OFFICIAL PERSONALIZED 1080x1350 SUMMIT POSTER BADGE -->
-          <div style="border: 2px solid #00A86B; border-radius: 18px; padding: 22px 18px; background: linear-gradient(180deg, #f0fdf4 0%, #ffffff 100%); margin-bottom: 25px; text-align: center; box-shadow: 0 4px 20px rgba(0, 168, 107, 0.12);">
-            <div style="display: inline-block; background-color: #064E3B; color: #ffffff; padding: 5px 16px; border-radius: 9999px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px;">
-              🎉 YOUR OFFICIAL 1080×1350 SUMMIT ATTENDEE POSTER
+          <!-- PERSONALIZED "I'M ATTENDING" POSTER (same design as the active Register Promotion Bar template) -->
+          <div style="border: 2px solid ${promoStyle.primary}; border-radius: 18px; padding: 22px 18px; background: #ffffff; margin-bottom: 25px; text-align: center;">
+            <div style="display: inline-block; background: linear-gradient(135deg, ${promoStyle.primary} 0%, ${promoStyle.secondary} 100%); color: #ffffff; padding: 6px 16px; border-radius: 9999px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px;">
+              🎉 Your personalized "I'm Attending" poster is ready
             </div>
             <h3 style="margin: 0 0 6px 0; color: #0f172a; font-size: 17px; font-weight: 900; text-transform: uppercase;">
               I'M ATTENDING ${eventName}
             </h3>
-            <p style="margin: 0 0 16px 0; color: #475569; font-size: 13px; line-height: 1.5;">
-              Your personalized promotional poster (1080×1350 Portrait) has been created! Share it directly with your professional network on WhatsApp, Instagram, LinkedIn, Facebook, and X.
+            <p style="margin: 0 0 10px 0; color: #475569; font-size: 13px; line-height: 1.5;">
+              Your official poster with your name, designation and company is ready in this event's poster design. Open it to add your photo, download it and share it on LinkedIn, WhatsApp, Instagram, Facebook and X.
             </p>
-
-            <!-- MINI VISUAL POSTER CARD -->
-            <div style="max-width: 420px; margin: 0 auto 16px auto; border-radius: 16px; overflow: hidden; border: 2px solid #cbd5e1; box-shadow: 0 10px 25px rgba(0,0,0,0.1); background-color: #ffffff; text-align: left;">
-              <div style="background: linear-gradient(135deg, #00A86B 0%, #00A86B 60%, #0F172A 60%, #0F172A 100%); padding: 14px 18px; color: #ffffff;">
-                <p style="margin: 0; font-size: 11px; font-weight: 900; letter-spacing: 0.5px; text-transform: uppercase;">EXECUTIVE TALKS MEDIA</p>
-                <p style="margin: 3px 0 0 0; font-size: 14px; font-weight: 800; text-transform: uppercase;">${eventName}</p>
-              </div>
-              <div style="padding: 16px 18px; background-color: #ffffff;">
-                <table style="width: 100%; border-collapse: collapse;">
-                  <tr>
-                    <td style="width: 58px; vertical-align: middle;">
-                      <div style="width: 54px; height: 54px; border-radius: 50%; background: linear-gradient(135deg, #00A86B, #0F172A); color: #ffffff; font-size: 24px; font-weight: 900; text-align: center; line-height: 54px; border: 3px solid #00A86B;">
-                        ${(effectiveFullName.charAt(0) || "D").toUpperCase()}
-                      </div>
-                    </td>
-                    <td style="padding-left: 14px; vertical-align: middle;">
-                      <h4 style="margin: 0; font-size: 15px; font-weight: 900; color: #0f172a; text-transform: uppercase;">${effectiveFullName}</h4>
-                      <p style="margin: 2px 0 0 0; font-size: 12px; font-weight: 700; color: #EF4444;">${regDesig}</p>
-                      <p style="margin: 2px 0 0 0; font-size: 12px; font-weight: 800; color: #334155; text-transform: uppercase;">${regOrg}</p>
-                    </td>
-                  </tr>
-                </table>
-                <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; margin-top: 12px; font-size: 11px; color: #334155; line-height: 1.6;">
-                  <div>🌟 <strong>Pass Category:</strong> ${regCategory}</div>
-                  <div>📍 <strong>Venue:</strong> ${regCity}, India</div>
-                  <div>🆔 <strong>Pass ID:</strong> ${regId}</div>
-                </div>
-              </div>
-              <div style="background-color: #064E3B; padding: 10px 14px; text-align: center; color: #ffffff; font-size: 11px; font-weight: 700;">
-                📅 Official Verified Attendee Credential
-              </div>
-            </div>
+            <p style="margin: 0 0 2px 0; color: #0f172a; font-size: 14px; font-weight: 900; text-transform: uppercase;">${effectiveFullName}</p>
+            <p style="margin: 0 0 4px 0; color: #475569; font-size: 12px;">${[regDesig, regOrg].filter(Boolean).join(" · ")}</p>
 
             <!-- ONE-CLICK ACTION BUTTONS -->
             <div style="margin-top: 14px;">
-              <a href="${posterUrl}" target="_blank" style="display: inline-block; background: #00A86B; color: #ffffff; padding: 12px 26px; border-radius: 12px; font-weight: 800; font-size: 13px; text-decoration: none; box-shadow: 0 4px 14px rgba(0, 168, 107, 0.35); text-transform: uppercase; margin-bottom: 12px;">
-                ⬇️ VIEW & DOWNLOAD 1080×1350 POSTER (PNG)
+              <a href="${posterUrl}" target="_blank" style="display: inline-block; background: ${promoStyle.primary}; color: #ffffff; padding: 12px 26px; border-radius: 12px; font-weight: 800; font-size: 13px; text-decoration: none; box-shadow: 0 4px 14px rgba(0, 168, 107, 0.35); text-transform: uppercase; margin-bottom: 12px;">
+                ⬇️ VIEW & DOWNLOAD MY POSTER
               </a>
               <div style="font-size: 12px; color: #64748b; margin-top: 4px;">
                 <span style="font-weight: 700; color: #1e293b;">Direct Social Share:</span><br/>
@@ -2153,6 +2124,26 @@ async function isFreeRegistrationAllowed(eventId: any, passName: any, couponAppl
  * Confirms with Razorpay that a payment is real and captured/authorized, belongs to the given
  * order, and has not already been used for another registration. Returns the actual amount paid (INR).
  */
+/** Colours of the active Register Promotion Bar template for an event (event-specific first, then global). */
+async function getActivePromotionStyle(eventId: any): Promise<{ primary: string; secondary: string }> {
+  const fallback = { primary: "#5B21B6", secondary: "#1E1B4B" };
+  if (!pool) return fallback;
+  const safeColor = (c: any, d: string) => (typeof c === "string" && /^#[0-9a-fA-F]{3,8}$/.test(c.trim()) ? c.trim() : d);
+  try {
+    const ev = String(eventId || "");
+    const [rows]: any = await pool.query(
+      "SELECT primary_color, secondary_color FROM promotion_templates WHERE is_active = 1 ORDER BY (event_id = ? OR event_slug = ?) DESC, (event_id = 'all' OR event_slug = 'all') DESC, created_at DESC LIMIT 1",
+      [ev, ev]
+    );
+    if (rows && rows.length > 0) {
+      return { primary: safeColor(rows[0].primary_color, fallback.primary), secondary: safeColor(rows[0].secondary_color, fallback.secondary) };
+    }
+  } catch {
+    /* colours are cosmetic */
+  }
+  return fallback;
+}
+
 /** Registration id a Razorpay payment was made for: from the checkout notes, else from its order's notes. */
 async function getPaymentRegistrationRef(payment: any): Promise<string> {
   const fromPayment = payment?.notes?.registration_id;
