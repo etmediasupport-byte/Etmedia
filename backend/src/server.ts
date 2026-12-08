@@ -2106,23 +2106,11 @@ async function countCouponUses(eventIds: string[], code: string): Promise<number
   return Number(rows?.[0]?.n) || 0;
 }
 
-/**
- * Checks a code a buyer typed: it must be one of the event's admin coupons, Active, not expired and
- * under its usage limit. Returns the coupon, or a message saying why it cannot be used.
- */
+/** Checks a code a buyer typed: one of the event's admin coupons, Active and not expired. */
 async function validateEventCoupon(settings: any, code: any): Promise<{ coupon: any | null; message: string }> {
   const coupon = findEventCoupon(settings, code);
   if (!coupon) return { coupon: null, message: "Invalid coupon code for this event." };
   if (isCouponExpired(coupon)) return { coupon: null, message: "This coupon code has expired." };
-  const limit = Number(coupon.usageLimit) || 0;
-  if (limit > 0) {
-    try {
-      const used = await countCouponUses([settings?.event_id, settings?.event_slug], coupon.code);
-      if (used >= limit) return { coupon: null, message: "This coupon code has reached its usage limit." };
-    } catch {
-      /* counting is best effort; the code itself is valid */
-    }
-  }
   return { coupon, message: "" };
 }
 
@@ -2134,8 +2122,8 @@ function couponDiscountFor(code: any, base: number, settings: any): number {
   return coupon ? couponAmount(coupon, base) : 0;
 }
 
-/** Coupons buyers can use right now: coupons switched on, Active, not expired (codes, type and value only). */
-function usableCoupons(payment: any): { code: string; type: "percentage" | "flat"; value: number; expiryDate: string; usageLimit: number }[] {
+/** Coupons buyers can use right now: coupons switched on, Active, not expired (code, type, value, expiry only). */
+function usableCoupons(payment: any): { code: string; type: "percentage" | "flat"; value: number; expiryDate: string }[] {
   if (!payment || !couponsEnabledFor(payment)) return [];
   return parseEventCoupons(payment)
     .filter((x) => String(x.status || "Active") !== "Inactive" && !isCouponExpired(x) && Number(x.value) > 0)
@@ -2144,38 +2132,15 @@ function usableCoupons(payment: any): { code: string; type: "percentage" | "flat
       type: x.type === "percentage" ? "percentage" : "flat",
       value: Number(x.value) || 0,
       expiryDate: String(x.expiryDate || ""),
-      usageLimit: Number(x.usageLimit) || 0,
     }));
 }
 
-/**
- * Event payment settings for the public. The admin's coupons are listed for buyers (`public_coupons`),
- * without internal fields; ones that reached their usage limit are left out by `withAvailableCoupons`.
- */
+/** Event payment settings for the public: the admin's usable coupons as public_coupons, raw list removed. */
 function publicPaymentSettings(payment: any): any {
   if (!payment) return payment;
   const { coupons, ...rest } = payment;
-  const list = usableCoupons(payment).map(({ usageLimit, ...c }) => c);
+  const list = usableCoupons(payment);
   return { ...rest, coupons: [], public_coupons: list, has_active_coupons: list.length > 0 };
-}
-
-/** Same as publicPaymentSettings, also leaving out coupons that reached their usage limit. */
-async function withAvailableCoupons(payment: any): Promise<any> {
-  if (!payment) return payment;
-  const pub = publicPaymentSettings(payment);
-  const available: any[] = [];
-  for (const c of usableCoupons(payment)) {
-    if (c.usageLimit > 0) {
-      try {
-        if ((await countCouponUses([payment.event_id, payment.event_slug], c.code)) >= c.usageLimit) continue;
-      } catch {
-        /* keep it listed; it is checked again when applied */
-      }
-    }
-    const { usageLimit, ...shown } = c;
-    available.push(shown);
-  }
-  return { ...pub, public_coupons: available, has_active_coupons: available.length > 0 };
 }
 
 /**
@@ -3822,7 +3787,7 @@ app.get("/api/events/:slug", async (req, res) => {
             foundEvt.registration_fee = pay.registration_fee;
             foundEvt.payment_status = pay.payment_status;
             // Coupons the admin created and that can be used now (no internal fields)
-            const pubPay = await withAvailableCoupons(pay);
+            const pubPay = publicPaymentSettings(pay);
             foundEvt.coupons = [];
             foundEvt.coupons_enabled = pay.coupons_enabled;
             foundEvt.public_coupons = pubPay.public_coupons;
@@ -8312,7 +8277,7 @@ app.get("/api/event-payments/event/:eventId", async (req, res) => {
         [eventId, eventId, cleanEventId, cleanEventId, `${cleanEventId}%`]
       );
       if (rows.length > 0) {
-        const payment = await withAvailableCoupons(rows[0]);
+        const payment = publicPaymentSettings(rows[0]);
         const status = String(payment.payment_status || "Enabled").toLowerCase();
         const isPublished = status === "enabled" || status === "published";
         const result = isPublished

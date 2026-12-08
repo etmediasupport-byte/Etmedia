@@ -1282,64 +1282,70 @@ export function RegisterModal({ isOpen, onClose, event, mode = "free" }: Registe
                               </div>
                             </div>
 
-                            {/* PROMO COUPON CODE SECTION: only when the admin has created usable coupons for this event */}
+                            {/* COUPONS: only when the admin has created usable coupons for this event */}
                             {paymentConfig?.has_active_coupons && (
-                            <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
-                              <label className="block text-[11px] font-bold text-slate-700">Have a Promo / Discount Coupon?</label>
-                              <div className="flex items-center gap-2">
-                                <input
-                                  type="text"
-                                  value={couponInput}
-                                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                                  placeholder="Enter coupon code"
-                                  className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono font-bold text-slate-900 uppercase placeholder:text-slate-400 focus:border-cyan-600 focus:bg-white focus:outline-none"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => handleApplyCoupon()}
-                                  disabled={checkingCoupon}
-                                  className="rounded-xl border border-cyan-600 bg-cyan-50 px-4 py-2 text-xs font-bold text-cyan-700 hover:bg-cyan-100 transition-all cursor-pointer disabled:opacity-60"
-                                >
-                                  {checkingCoupon ? "Checking..." : "Apply Coupon"}
-                                </button>
-                              </div>
-                              {Array.isArray(paymentConfig?.public_coupons) && paymentConfig.public_coupons.length > 0 && (
-                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                                  <span className="text-[10px] text-slate-500 font-bold">Available coupons (tap to apply):</span>
-                                  {paymentConfig.public_coupons.map((cp: any) => {
-                                    const isApplied = appliedCoupon?.code === cp.code;
-                                    return (
-                                      <button
-                                        key={cp.code}
-                                        type="button"
-                                        disabled={checkingCoupon || isApplied}
-                                        onClick={() => handleApplyCoupon(cp.code)}
-                                        className={`rounded-md border px-2 py-0.5 text-[10px] font-mono font-bold transition-all cursor-pointer ${
-                                          isApplied ? "border-emerald-400 bg-emerald-50 text-emerald-800" : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                                        }`}
-                                      >
-                                        🏷️ {cp.code} ({cp.type === "percentage" ? `${cp.value}% Off` : `₹${Number(cp.value).toLocaleString("en-IN")} Off`}){isApplied ? " ✓" : ""}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                              {appliedCoupon && (
-                                <p className="text-[11px] text-emerald-700 font-bold flex items-center gap-2">
-                                  Coupon {appliedCoupon.code} applied.
+                              <div className="space-y-2 pt-1">
+                                <p className="text-[11px] font-bold text-slate-700">Have a coupon?</p>
+                                {Array.isArray(paymentConfig?.public_coupons) && paymentConfig.public_coupons.length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {paymentConfig.public_coupons.map((cp: any) => {
+                                      const isApplied = appliedCoupon?.code === cp.code;
+                                      return (
+                                        <button
+                                          key={cp.code}
+                                          type="button"
+                                          disabled={checkingCoupon || isApplied}
+                                          onClick={() => handleApplyCoupon(cp.code)}
+                                          className={`rounded-lg px-2.5 py-1 text-left transition-colors cursor-pointer ${
+                                            isApplied ? "bg-emerald-100" : "bg-amber-50 hover:bg-amber-100"
+                                          }`}
+                                        >
+                                          <span className={`block text-[11px] font-mono font-black ${isApplied ? "text-emerald-800" : "text-amber-900"}`}>
+                                            {cp.code}
+                                            {isApplied && " ✓"}
+                                          </span>
+                                          <span className="block text-[10px] font-semibold text-slate-500">
+                                            {cp.type === "percentage" ? `${cp.value}% off` : `₹${Number(cp.value).toLocaleString("en-IN")} off`}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    type="text"
+                                    value={couponInput}
+                                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                                    placeholder="Or type a coupon code"
+                                    aria-label="Coupon code"
+                                    className="flex-1 rounded-xl bg-slate-100 px-3 py-2 text-xs font-mono font-bold text-slate-900 uppercase placeholder:text-slate-400 outline-none focus:bg-white focus:ring-2 focus:ring-cyan-600"
+                                  />
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setAppliedCoupon(null);
-                                      setCouponInput("");
-                                    }}
-                                    className="text-rose-600 underline cursor-pointer"
+                                    onClick={() => handleApplyCoupon()}
+                                    disabled={checkingCoupon}
+                                    className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-700 transition-colors cursor-pointer disabled:opacity-60"
                                   >
-                                    Remove
+                                    {checkingCoupon ? "Checking..." : "Apply"}
                                   </button>
-                                </p>
-                              )}
-                            </div>
+                                </div>
+                                {appliedCoupon && (
+                                  <p className="text-[11px] text-emerald-700 font-bold">
+                                    Coupon {appliedCoupon.code} applied, you save ₹{pricing.couponDiscount.toLocaleString("en-IN")}.{" "}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setAppliedCoupon(null);
+                                        setCouponInput("");
+                                      }}
+                                      className="font-semibold text-slate-500 underline hover:text-rose-600 cursor-pointer"
+                                    >
+                                      Remove
+                                    </button>
+                                  </p>
+                                )}
+                              </div>
                             )}
                           </div>
                         );
