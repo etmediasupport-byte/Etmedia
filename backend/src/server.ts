@@ -2046,31 +2046,136 @@ function findPlan(plans: any[], passName: any): any | null {
   );
 }
 
-/** Largest discount (INR) the given coupon code can legitimately give on `base`. */
+// --- Coupons: only the codes an admin created for the event (Payment config → Early Bird & Coupons) ---
+
+function parseEventCoupons(settings: any): any[] {
+  try {
+    const raw = settings?.coupons;
+    const list = Array.isArray(raw) ? raw : JSON.parse(raw || "[]");
+    return Array.isArray(list) ? list.filter((x) => x && String(x.code || "").trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+function couponsEnabledFor(settings: any): boolean {
+  const f = settings?.coupons_enabled;
+  return f === 1 || f === "1" || f === true;
+}
+
+/** Today's date in India (YYYY-MM-DD), used for coupon expiry. */
+function todayIST(): string {
+  return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function isCouponExpired(coupon: any): boolean {
+  const d = String(coupon?.expiryDate || "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) && d < todayIST();
+}
+
+/** The admin coupon with this code, if coupons are on for the event and the coupon is Active. */
+function findEventCoupon(settings: any, code: any): any | null {
+  const c = String(code || "").trim().toUpperCase();
+  if (!c || !couponsEnabledFor(settings)) return null;
+  return (
+    parseEventCoupons(settings).find(
+      (x) => String(x.code).trim().toUpperCase() === c && String(x.status || "Active") !== "Inactive"
+    ) || null
+  );
+}
+
+/** Discount (INR) a coupon gives on `base`: a percentage of it, or a flat amount, never more than `base`. */
+function couponAmount(coupon: any, base: number): number {
+  const v = Math.max(0, Number(coupon?.value) || 0);
+  const amount = coupon?.type === "percentage" ? Math.round((base * Math.min(v, 100)) / 100) : Math.round(v);
+  return Math.max(0, Math.min(base, amount));
+}
+
+/** Confirmed registrations of an event that used a coupon code. */
+async function countCouponUses(eventIds: string[], code: string): Promise<number> {
+  if (!pool) return 0;
+  const ids = Array.from(new Set(eventIds.map((x) => String(x || "").trim()).filter(Boolean)));
+  if (ids.length === 0) return 0;
+  const [rows]: any = await pool.query(
+    `SELECT COUNT(*) AS n FROM registrations
+      WHERE UPPER(TRIM(coupon_applied)) = ? AND event_id IN (?)
+        AND (LOWER(payment_status) = 'paid' OR LOWER(payment_status) LIKE 'approved%'
+             OR LOWER(status) IN ('confirmed', 'checked in', 'checked-in'))`,
+    [String(code).trim().toUpperCase(), ids]
+  );
+  return Number(rows?.[0]?.n) || 0;
+}
+
+/**
+ * Checks a code a buyer typed: it must be one of the event's admin coupons, Active, not expired and
+ * under its usage limit. Returns the coupon, or a message saying why it cannot be used.
+ */
+async function validateEventCoupon(settings: any, code: any): Promise<{ coupon: any | null; message: string }> {
+  const coupon = findEventCoupon(settings, code);
+  if (!coupon) return { coupon: null, message: "Invalid coupon code for this event." };
+  if (isCouponExpired(coupon)) return { coupon: null, message: "This coupon code has expired." };
+  const limit = Number(coupon.usageLimit) || 0;
+  if (limit > 0) {
+    try {
+      const used = await countCouponUses([settings?.event_id, settings?.event_slug], coupon.code);
+      if (used >= limit) return { coupon: null, message: "This coupon code has reached its usage limit." };
+    } catch {
+      /* counting is best effort; the code itself is valid */
+    }
+  }
+  return { coupon, message: "" };
+}
+
+/** Largest discount (INR) the given coupon code can legitimately give on `base` (payment amount guard). */
 function couponDiscountFor(code: any, base: number, settings: any): number {
   const c = String(code || "").trim().toUpperCase();
   if (!c || c === "FREE PASS") return 0;
-  const options: number[] = [];
-  if (c === "EARLYBIRD10" || c === "EARLYBIRD") options.push(base * 0.1);
-  else if (c === "EXECUTIVE20" || c === "VIP20") options.push(base * 0.2);
-  else if (c === "ETMEDIA500" || c === "EXECUTIVETALKS500") options.push(500);
-  else if (c === "WELCOME1000") options.push(1000);
-  else options.push(Math.min(500, base * 0.05)); // wizard gives 5% (max ₹500) for other codes
+  const coupon = findEventCoupon(settings, c);
+  return coupon ? couponAmount(coupon, base) : 0;
+}
 
-  let coupons: any[] = [];
-  try {
-    coupons = Array.isArray(settings?.coupons) ? settings.coupons : JSON.parse(settings?.coupons || "[]");
-  } catch {
-    coupons = [];
+/** Coupons buyers can use right now: coupons switched on, Active, not expired (codes, type and value only). */
+function usableCoupons(payment: any): { code: string; type: "percentage" | "flat"; value: number; expiryDate: string; usageLimit: number }[] {
+  if (!payment || !couponsEnabledFor(payment)) return [];
+  return parseEventCoupons(payment)
+    .filter((x) => String(x.status || "Active") !== "Inactive" && !isCouponExpired(x) && Number(x.value) > 0)
+    .map((x) => ({
+      code: String(x.code).trim().toUpperCase(),
+      type: x.type === "percentage" ? "percentage" : "flat",
+      value: Number(x.value) || 0,
+      expiryDate: String(x.expiryDate || ""),
+      usageLimit: Number(x.usageLimit) || 0,
+    }));
+}
+
+/**
+ * Event payment settings for the public. The admin's coupons are listed for buyers (`public_coupons`),
+ * without internal fields; ones that reached their usage limit are left out by `withAvailableCoupons`.
+ */
+function publicPaymentSettings(payment: any): any {
+  if (!payment) return payment;
+  const { coupons, ...rest } = payment;
+  const list = usableCoupons(payment).map(({ usageLimit, ...c }) => c);
+  return { ...rest, coupons: [], public_coupons: list, has_active_coupons: list.length > 0 };
+}
+
+/** Same as publicPaymentSettings, also leaving out coupons that reached their usage limit. */
+async function withAvailableCoupons(payment: any): Promise<any> {
+  if (!payment) return payment;
+  const pub = publicPaymentSettings(payment);
+  const available: any[] = [];
+  for (const c of usableCoupons(payment)) {
+    if (c.usageLimit > 0) {
+      try {
+        if ((await countCouponUses([payment.event_id, payment.event_slug], c.code)) >= c.usageLimit) continue;
+      } catch {
+        /* keep it listed; it is checked again when applied */
+      }
+    }
+    const { usageLimit, ...shown } = c;
+    available.push(shown);
   }
-  const match = Array.isArray(coupons)
-    ? coupons.find((x) => String(x?.code || "").trim().toUpperCase() === c && x?.status !== "Inactive")
-    : null;
-  if (match) {
-    const v = Number(match.value) || 0;
-    options.push(match.type === "percentage" ? (base * v) / 100 : v);
-  }
-  return Math.max(0, ...options);
+  return { ...pub, public_coupons: available, has_active_coupons: available.length > 0 };
 }
 
 /**
@@ -3716,8 +3821,12 @@ app.get("/api/events/:slug", async (req, res) => {
             foundEvt.gst_included = pay.gst_included;
             foundEvt.registration_fee = pay.registration_fee;
             foundEvt.payment_status = pay.payment_status;
-            foundEvt.coupons = pay.coupons;
+            // Coupons the admin created and that can be used now (no internal fields)
+            const pubPay = await withAvailableCoupons(pay);
+            foundEvt.coupons = [];
             foundEvt.coupons_enabled = pay.coupons_enabled;
+            foundEvt.public_coupons = pubPay.public_coupons;
+            foundEvt.has_active_coupons = pubPay.has_active_coupons;
             foundEvt.pricing_available = String(pay.payment_status || "Enabled").toLowerCase() === "enabled" || String(pay.payment_status || "Enabled").toLowerCase() === "published";
             foundEvt.award_nomination_enabled = pay.award_nomination_enabled;
             foundEvt.award_nomination_fee = pay.award_nomination_fee;
@@ -4327,28 +4436,89 @@ app.put("/api/registrations/:registrationId/pass", async (req, res) => {
   }
 });
 
-// 3. POST /api/registrations/calculate-payment - Step 3: Coupon & Tax Calculation
-app.post("/api/registrations/calculate-payment", async (req, res) => {
+// Coupon checks: limited per IP so codes cannot be guessed by trying many
+const couponRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: "Too many coupon attempts. Please try again after 15 minutes." },
+});
+
+// POST /api/coupons/validate - checks a code against the event's admin coupons (used by the register modal)
+app.post("/api/coupons/validate", couponRateLimiter, async (req, res) => {
   try {
-    const { basePrice = 0, couponCode, gstPct = 18, awardNominationFee = 0, teamAwardFee = 0, orgAwardFee = 0 } = req.body;
+    const { eventId, code } = req.body || {};
+    if (!String(code || "").trim()) return res.status(400).json({ success: false, message: "Please enter a coupon code." });
+    const settings = await getEventPaymentSettings(eventId);
+    const { coupon, message } = settings ? await validateEventCoupon(settings, code) : { coupon: null, message: "Invalid coupon code for this event." };
+    if (!coupon) return res.json({ success: false, message });
+    return res.json({
+      success: true,
+      coupon: { code: String(coupon.code).toUpperCase(), type: coupon.type === "percentage" ? "percentage" : "flat", value: Number(coupon.value) || 0 },
+    });
+  } catch (err: any) {
+    console.error("[API] Error in /api/coupons/validate:", err);
+    return res.status(500).json({ success: false, message: "Could not check the coupon code. Please try again." });
+  }
+});
+
+// GET /api/admin/coupon-usage/:eventId - how many confirmed registrations used each coupon of an event
+app.get("/api/admin/coupon-usage/:eventId", authenticateAdmin, requireRole(FULL_ADMIN_ROLES), async (req, res) => {
+  try {
+    const settings = await getEventPaymentSettings(req.params.eventId);
+    const eventIds = Array.from(
+      new Set([settings?.event_id, settings?.event_slug, req.params.eventId].map((x) => String(x || "").trim()).filter(Boolean))
+    );
+    const codes = parseEventCoupons(settings).map((c) => String(c.code).trim().toUpperCase());
+    const usage: Record<string, number> = {};
+    const users: Record<string, any[]> = {};
+    for (const code of codes) {
+      usage[code] = await countCouponUses(eventIds, code);
+      users[code] = [];
+    }
+    // Everyone who applied each coupon (paid or not yet), newest first, so the admin sees who used it
+    if (pool && codes.length > 0 && eventIds.length > 0) {
+      const [rows]: any = await pool.query(
+        `SELECT id, name, email, organization, pass_name, payment_status, status, payment_amount, discount_amount,
+                UPPER(TRIM(coupon_applied)) AS code, created_at
+           FROM registrations
+          WHERE UPPER(TRIM(coupon_applied)) IN (?) AND event_id IN (?)
+          ORDER BY created_at DESC
+          LIMIT 1000`,
+        [codes, eventIds]
+      );
+      for (const r of rows || []) {
+        if (users[r.code]) users[r.code].push({ ...r, confirmed: isPaidOrConfirmed(r) });
+      }
+    }
+    return res.json({ success: true, usage, users });
+  } catch (err: any) {
+    console.error("[API] Error in /api/admin/coupon-usage:", err);
+    return res.status(500).json({ success: false, message: "Could not load coupon usage." });
+  }
+});
+
+// 3. POST /api/registrations/calculate-payment - Step 3: Coupon & Tax Calculation
+app.post("/api/registrations/calculate-payment", couponRateLimiter, async (req, res) => {
+  try {
+    const { basePrice = 0, couponCode, gstPct = 18, awardNominationFee = 0, teamAwardFee = 0, orgAwardFee = 0, eventId } = req.body;
     const numBase = Number(basePrice) || 0;
     const numAwardFee = (Number(awardNominationFee) || 0) + (Number(teamAwardFee) || 0) + (Number(orgAwardFee) || 0);
     const totalBase = numBase + numAwardFee;
     const numGstPct = Number(gstPct) || 18;
 
+    // Only the event's own admin coupons give a discount
     let discountAmount = 0;
-    const codeUpper = (couponCode || "").trim().toUpperCase();
-
-    if (codeUpper === "EARLYBIRD10" || codeUpper === "EARLYBIRD") {
-      discountAmount = Math.round(totalBase * 0.10);
-    } else if (codeUpper === "EXECUTIVE20" || codeUpper === "VIP20") {
-      discountAmount = Math.round(totalBase * 0.20);
-    } else if (codeUpper === "ETMEDIA500") {
-      discountAmount = 500;
-    } else if (codeUpper === "WELCOME1000") {
-      discountAmount = 1000;
-    } else if (codeUpper) {
-      discountAmount = Math.min(500, Math.round(totalBase * 0.05));
+    let coupon: any = null;
+    let couponMessage = "";
+    const codeUpper = String(couponCode || "").trim().toUpperCase();
+    if (codeUpper) {
+      const settings = await getEventPaymentSettings(eventId);
+      const result = settings ? await validateEventCoupon(settings, codeUpper) : { coupon: null, message: "Invalid coupon code for this event." };
+      coupon = result.coupon;
+      couponMessage = result.message;
+      if (coupon) discountAmount = couponAmount(coupon, totalBase);
     }
 
     const discountedBase = Math.max(0, totalBase - discountAmount);
@@ -4366,6 +4536,8 @@ app.post("/api/registrations/calculate-payment", async (req, res) => {
       gstAmount,
       finalAmount,
       couponApplied: discountAmount > 0 ? codeUpper : null,
+      coupon: coupon ? { code: String(coupon.code).toUpperCase(), type: coupon.type === "percentage" ? "percentage" : "flat", value: Number(coupon.value) || 0 } : null,
+      message: codeUpper && !coupon ? couponMessage : undefined,
     });
   } catch (err: any) {
     console.error("[API] Error in /api/registrations/calculate-payment:", err);
@@ -7940,7 +8112,7 @@ async function upsertEventPaymentSettings(data: any) {
           io.emit("event_payment_updated", {
             event_id,
             event_slug,
-            payment: savedRows[0],
+            payment: publicPaymentSettings(savedRows[0]),
           });
           io.emit("event_updated", { id: event_id, slug: event_slug });
         }
@@ -8048,7 +8220,7 @@ async function upsertEventPaymentSettings(data: any) {
           io.emit("event_payment_updated", {
             event_id,
             event_slug,
-            payment: savedRows[0],
+            payment: publicPaymentSettings(savedRows[0]),
           });
           io.emit("event_updated", { id: event_id, slug: event_slug });
         }
@@ -8140,7 +8312,7 @@ app.get("/api/event-payments/event/:eventId", async (req, res) => {
         [eventId, eventId, cleanEventId, cleanEventId, `${cleanEventId}%`]
       );
       if (rows.length > 0) {
-        const payment = rows[0];
+        const payment = await withAvailableCoupons(rows[0]);
         const status = String(payment.payment_status || "Enabled").toLowerCase();
         const isPublished = status === "enabled" || status === "published";
         const result = isPublished

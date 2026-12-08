@@ -436,6 +436,12 @@ export default function EventRegistrationWizardPage() {
   // --- STEP 6 FORM STATE: Coupon & Summary ---
   const [couponCode, setCouponCode] = useState("");
   const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
+  // Type and value of the applied coupon, as returned by the server (admin-created coupons only)
+  const [appliedCouponInfo, setAppliedCouponInfo] = useState<{ type: "percentage" | "flat"; value: number } | null>(null);
+  // The coupon box is shown only when the event has at least one usable admin coupon
+  const [couponsAvailable, setCouponsAvailable] = useState(false);
+  // Coupons the admin created for this event, shown to buyers as one-tap chips
+  const [publicCoupons, setPublicCoupons] = useState<{ code: string; type: "percentage" | "flat"; value: number; expiryDate?: string }[]>([]);
   const [discountAmount, setDiscountAmount] = useState(0);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [calculatingPayment, setCalculatingPayment] = useState(false);
@@ -585,6 +591,8 @@ export default function EventRegistrationWizardPage() {
             applyPricingPlans(ev.pricing_plans);
           }
           applyAwardSettings(ev);
+          if (ev.has_active_coupons !== undefined) setCouponsAvailable(!!ev.has_active_coupons);
+          if (Array.isArray(ev.public_coupons)) setPublicCoupons(ev.public_coupons);
         }
       })
       .catch((err) => {
@@ -613,6 +621,8 @@ export default function EventRegistrationWizardPage() {
             applyPricingPlans(payment.pricing_plans);
           }
           applyAwardSettings(payment);
+          setCouponsAvailable(!!payment.has_active_coupons);
+          setPublicCoupons(Array.isArray(payment.public_coupons) ? payment.public_coupons : []);
         } else if (cleanActiveSlug !== activeSlug) {
           fetch(`/api/event-payments/event/${cleanActiveSlug}?_t=${Date.now()}`, { cache: "no-store" })
             .then((res) => res.json())
@@ -623,6 +633,8 @@ export default function EventRegistrationWizardPage() {
                   applyPricingPlans(cleanJson.payment.pricing_plans);
                 }
                 applyAwardSettings(cleanJson.payment);
+                setCouponsAvailable(!!cleanJson.payment.has_active_coupons);
+                setPublicCoupons(Array.isArray(cleanJson.payment.public_coupons) ? cleanJson.payment.public_coupons : []);
               }
             })
             .catch(() => {});
@@ -661,6 +673,8 @@ export default function EventRegistrationWizardPage() {
             applyPricingPlans(payment.pricing_plans);
           }
           applyAwardSettings(payment);
+          setCouponsAvailable(!!payment.has_active_coupons);
+          setPublicCoupons(Array.isArray(payment.public_coupons) ? payment.public_coupons : []);
           toast.info("⚡ Live event pricing & pass tiers updated in real-time!", { id: "live-pricing-toast" });
         } else {
           fetch(`/api/event-payments/event/${activeSlug}?_t=${Date.now()}`, { cache: "no-store" })
@@ -670,6 +684,8 @@ export default function EventRegistrationWizardPage() {
               if (json.success && json.payment) {
                 if (json.payment.pricing_plans) applyPricingPlans(json.payment.pricing_plans);
                 applyAwardSettings(json.payment);
+                setCouponsAvailable(!!json.payment.has_active_coupons);
+                setPublicCoupons(Array.isArray(json.payment.public_coupons) ? json.payment.public_coupons : []);
               }
             })
             .catch(() => {});
@@ -720,12 +736,11 @@ export default function EventRegistrationWizardPage() {
     const gstPct = Number(eventData?.gst_percentage) || 18;
 
     let discount = 0;
-    if (appliedCoupon) {
-      if (appliedCoupon === "EARLYBIRD10") discount = Math.round(basePrice * 0.10);
-      else if (appliedCoupon === "EXECUTIVE20") discount = Math.round(basePrice * 0.20);
-      else if (appliedCoupon === "EXECUTIVETALKS500" || appliedCoupon === "ETMEDIA500") discount = 500;
-      else if (appliedCoupon === "WELCOME1000") discount = 1000;
-      else discount = Math.min(500, Math.round(basePrice * 0.05));
+    if (appliedCoupon && appliedCouponInfo) {
+      // Same rule as the server: a percentage of the amount, or a flat amount, never more than it
+      const v = Math.max(0, Number(appliedCouponInfo.value) || 0);
+      discount = appliedCouponInfo.type === "percentage" ? Math.round((basePrice * Math.min(v, 100)) / 100) : Math.round(v);
+      discount = Math.min(basePrice, discount);
     }
 
     const discountedBase = Math.max(0, basePrice - discount);
@@ -748,6 +763,7 @@ export default function EventRegistrationWizardPage() {
   }, [
     selectedPlan,
     appliedCoupon,
+    appliedCouponInfo,
     isEarlyBirdActive,
     eventData,
     awardNominationEnabled,
@@ -1074,11 +1090,13 @@ export default function EventRegistrationWizardPage() {
   };
 
   // Coupon Application
-  const handleApplyCoupon = async () => {
-    if (!couponCode.trim()) {
+  const handleApplyCoupon = async (codeOverride?: string) => {
+    const code = (typeof codeOverride === "string" ? codeOverride : couponCode).trim().toUpperCase();
+    if (!code) {
       toast.error("Please enter a valid coupon code.");
       return;
     }
+    if (typeof codeOverride === "string") setCouponCode(code);
 
     setCalculatingPayment(true);
     try {
@@ -1090,17 +1108,21 @@ export default function EventRegistrationWizardPage() {
           awardNominationFee: paymentBreakdown.individualNominationFee,
           teamAwardFee: paymentBreakdown.teamNominationFee,
           orgAwardFee: paymentBreakdown.orgNominationFee,
-          couponCode,
+          couponCode: code,
+          eventId: eventData?.id || slug,
           gstPct: eventData?.gst_percentage || 18,
         }),
       });
       const data = await res.json();
-      if (data.success && data.discountAmount > 0) {
-        setAppliedCoupon(data.couponApplied || couponCode.trim().toUpperCase());
+      if (data.success && data.discountAmount > 0 && data.coupon) {
+        setAppliedCoupon(data.coupon.code);
+        setAppliedCouponInfo({ type: data.coupon.type, value: Number(data.coupon.value) || 0 });
         setDiscountAmount(data.discountAmount);
-        toast.success(`🎉 Coupon "${couponCode.toUpperCase()}" applied! Saved ₹${data.discountAmount.toLocaleString("en-IN")}.`);
+        toast.success(`🎉 Coupon "${data.coupon.code}" applied! Saved ₹${data.discountAmount.toLocaleString("en-IN")}.`);
       } else {
-        toast.error("Invalid coupon code or not applicable for this pass.");
+        setAppliedCoupon(null);
+        setAppliedCouponInfo(null);
+        toast.error(data.message || "Invalid coupon code for this event.");
       }
     } catch (err) {
       toast.error("Error applying coupon code.");
@@ -3014,7 +3036,8 @@ export default function EventRegistrationWizardPage() {
                     </div>
                   </div>
 
-                  {/* Coupon Input Box */}
+                  {/* Coupon Input Box: only when the admin has created usable coupons for this event */}
+                  {couponsAvailable && (
                   <div className="rounded-2xl border border-dashed border-cyan-300 bg-cyan-50/40 p-4 space-y-3">
                     <label className="block text-xs font-extrabold uppercase text-cyan-900 tracking-wider">
                       Have a Promotional Coupon Code?
@@ -3024,22 +3047,69 @@ export default function EventRegistrationWizardPage() {
                         type="text"
                         value={couponCode}
                         onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-                        placeholder="Enter Code (e.g. EARLYBIRD10, EXECUTIVE20)"
+                        placeholder="Enter coupon code"
                         className="flex-1 rounded-xl border border-slate-300 px-4 py-2.5 text-xs font-black uppercase text-slate-900 focus:border-cyan-500 focus:outline-none"
                       />
                       <button
                         type="button"
-                        onClick={handleApplyCoupon}
+                        onClick={() => handleApplyCoupon()}
                         disabled={calculatingPayment}
                         className="px-5 py-2.5 rounded-xl bg-slate-900 text-white font-extrabold text-xs hover:bg-slate-800 transition-all cursor-pointer"
                       >
                         {calculatingPayment ? "Applying..." : "Apply Coupon"}
                       </button>
                     </div>
-                    <p className="text-[11px] text-slate-500 font-medium">
-                      Try promo codes: <code className="bg-slate-200 px-1.5 py-0.5 rounded text-slate-800 font-mono">EARLYBIRD10</code>, <code className="bg-slate-200 px-1.5 py-0.5 rounded text-slate-800 font-mono">EXECUTIVE20</code>, <code className="bg-slate-200 px-1.5 py-0.5 rounded text-slate-800 font-mono">EXECUTIVETALKS500</code>
-                    </p>
+                    {publicCoupons.length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] text-slate-600 font-bold">Available coupons (tap to apply):</p>
+                        <div className="flex flex-wrap gap-2">
+                          {publicCoupons.map((cp) => {
+                            const isApplied = appliedCoupon === cp.code;
+                            const expiry = /^\d{4}-\d{2}-\d{2}$/.test(cp.expiryDate || "")
+                              ? new Date(`${cp.expiryDate}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+                              : "";
+                            return (
+                              <button
+                                key={cp.code}
+                                type="button"
+                                disabled={calculatingPayment || isApplied}
+                                onClick={() => handleApplyCoupon(cp.code)}
+                                className={`rounded-lg border px-2.5 py-1 text-left transition-all cursor-pointer ${
+                                  isApplied ? "border-emerald-400 bg-emerald-50" : "border-amber-300 bg-amber-50 hover:bg-amber-100"
+                                }`}
+                              >
+                                <span className="block text-[11px] font-mono font-black text-amber-900">
+                                  🏷️ {cp.code} {isApplied && <span className="text-emerald-700">✓ Applied</span>}
+                                </span>
+                                <span className="block text-[10px] font-bold text-slate-600">
+                                  {cp.type === "percentage" ? `${cp.value}% OFF` : `₹${Number(cp.value).toLocaleString("en-IN")} OFF`}
+                                  {expiry ? ` · valid till ${expiry}` : ""}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    {appliedCoupon && (
+                      <p className="text-[11px] text-emerald-700 font-bold flex items-center gap-2">
+                        Coupon {appliedCoupon} applied.
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAppliedCoupon(null);
+                            setAppliedCouponInfo(null);
+                            setDiscountAmount(0);
+                            setCouponCode("");
+                          }}
+                          className="text-rose-600 underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </p>
+                    )}
                   </div>
+                  )}
 
                   {/* Terms & Conditions Section */}
                   <div className="pt-2">

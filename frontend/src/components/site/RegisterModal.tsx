@@ -97,6 +97,7 @@ export function RegisterModal({ isOpen, onClose, event, mode = "free" }: Registe
   const [paymentConfig, setPaymentConfig] = useState<any>(null);
   const [couponInput, setCouponInput] = useState("");
   const [appliedCoupon, setAppliedCoupon] = useState<any>(null);
+  const [checkingCoupon, setCheckingCoupon] = useState(false);
 
   // Prevent background scrolling when modal is open
   useEffect(() => {
@@ -157,6 +158,10 @@ export function RegisterModal({ isOpen, onClose, event, mode = "free" }: Registe
         ...prev,
         registeringCity: initialRegisteringCity,
       }));
+
+      // A coupon belongs to one event: clear it when the event changes
+      setAppliedCoupon(null);
+      setCouponInput("");
 
       // Fetch payment config for active event (Do not override activeMode)
       fetch(`/api/event-payments/event/${currentEvent.id || currentEvent.slug}`)
@@ -233,11 +238,10 @@ export function RegisterModal({ isOpen, onClose, event, mode = "free" }: Registe
     // Coupon discount applied directly to Base Pass Price
     let couponDiscount = 0;
     if (appliedCoupon) {
-      if (appliedCoupon.type === "percentage") {
-        couponDiscount = Math.round((effectiveBasePrice * Number(appliedCoupon.value)) / 100);
-      } else {
-        couponDiscount = Number(appliedCoupon.value);
-      }
+      // Same rule as the server: a percentage of the price, or a flat amount, never more than it
+      const v = Math.max(0, Number(appliedCoupon.value) || 0);
+      couponDiscount = appliedCoupon.type === "percentage" ? Math.round((effectiveBasePrice * Math.min(v, 100)) / 100) : Math.round(v);
+      couponDiscount = Math.min(effectiveBasePrice, couponDiscount);
     }
 
     const netBase = Math.max(0, effectiveBasePrice - couponDiscount);
@@ -259,27 +263,33 @@ export function RegisterModal({ isOpen, onClose, event, mode = "free" }: Registe
     };
   };
 
-  const handleApplyCoupon = () => {
-    if (!couponInput.trim()) {
+  // Coupon codes are checked on the server: only the event's admin coupons are accepted
+  const handleApplyCoupon = async (codeOverride?: string) => {
+    const code = (typeof codeOverride === "string" ? codeOverride : couponInput).trim().toUpperCase();
+    if (!code) {
       toast.error("Please enter a coupon code.");
       return;
     }
-    let coupons: any[] = [];
-    if (typeof paymentConfig?.coupons === "string") {
-      try { coupons = JSON.parse(paymentConfig.coupons); } catch (e) {}
-    } else if (Array.isArray(paymentConfig?.coupons)) {
-      coupons = paymentConfig.coupons;
-    }
-
-    const matched = coupons.find(
-      (c: any) => c.code.toUpperCase() === couponInput.trim().toUpperCase() && c.status !== "Inactive"
-    );
-
-    if (matched) {
-      setAppliedCoupon(matched);
-      toast.success(`🎉 Coupon "${matched.code}" applied! Discount: ${matched.type === "percentage" ? `${matched.value}%` : `₹${matched.value}`}`);
-    } else {
-      toast.error("Invalid or expired promo code.");
+    if (typeof codeOverride === "string") setCouponInput(code);
+    setCheckingCoupon(true);
+    try {
+      const res = await fetch("/api/coupons/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventId: currentEvent?.id || currentEvent?.slug, code }),
+      });
+      const data = await res.json();
+      if (data.success && data.coupon) {
+        setAppliedCoupon(data.coupon);
+        toast.success(`🎉 Coupon "${data.coupon.code}" applied! Discount: ${data.coupon.type === "percentage" ? `${data.coupon.value}%` : `₹${data.coupon.value}`}`);
+      } else {
+        setAppliedCoupon(null);
+        toast.error(data.message || "Invalid coupon code for this event.");
+      }
+    } catch {
+      toast.error("Could not check the coupon code. Please try again.");
+    } finally {
+      setCheckingCoupon(false);
     }
   };
 
@@ -1272,7 +1282,8 @@ export function RegisterModal({ isOpen, onClose, event, mode = "free" }: Registe
                               </div>
                             </div>
 
-                            {/* PROMO COUPON CODE SECTION */}
+                            {/* PROMO COUPON CODE SECTION: only when the admin has created usable coupons for this event */}
+                            {paymentConfig?.has_active_coupons && (
                             <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
                               <label className="block text-[11px] font-bold text-slate-700">Have a Promo / Discount Coupon?</label>
                               <div className="flex items-center gap-2">
@@ -1280,53 +1291,56 @@ export function RegisterModal({ isOpen, onClose, event, mode = "free" }: Registe
                                   type="text"
                                   value={couponInput}
                                   onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                                  placeholder="e.g. EARLY50 or CXO2026"
+                                  placeholder="Enter coupon code"
                                   className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono font-bold text-slate-900 uppercase placeholder:text-slate-400 focus:border-cyan-600 focus:bg-white focus:outline-none"
                                 />
                                 <button
                                   type="button"
-                                  onClick={handleApplyCoupon}
-                                  className="rounded-xl border border-cyan-600 bg-cyan-50 px-4 py-2 text-xs font-bold text-cyan-700 hover:bg-cyan-100 transition-all cursor-pointer"
+                                  onClick={() => handleApplyCoupon()}
+                                  disabled={checkingCoupon}
+                                  className="rounded-xl border border-cyan-600 bg-cyan-50 px-4 py-2 text-xs font-bold text-cyan-700 hover:bg-cyan-100 transition-all cursor-pointer disabled:opacity-60"
                                 >
-                                  Apply Coupon
+                                  {checkingCoupon ? "Checking..." : "Apply Coupon"}
                                 </button>
                               </div>
-
-                              {/* Active Coupons Quick Fill Badges */}
-                              {(() => {
-                                let sampleCoupons: any[] = [];
-                                if (typeof paymentConfig?.coupons === "string") {
-                                  try { sampleCoupons = JSON.parse(paymentConfig.coupons); } catch(e) {}
-                                } else if (Array.isArray(paymentConfig?.coupons)) {
-                                  sampleCoupons = paymentConfig.coupons;
-                                }
-                                if (sampleCoupons.length === 0) {
-                                  sampleCoupons = [
-                                    { code: "EARLY50", type: "percentage", value: 20 },
-                                    { code: "CXO2026", type: "flat", value: 1000 },
-                                  ];
-                                }
-                                return (
-                                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                                    <span className="text-[10px] text-slate-500 font-medium">Available Promo Codes:</span>
-                                    {sampleCoupons.map((cp: any, idx: number) => (
+                              {Array.isArray(paymentConfig?.public_coupons) && paymentConfig.public_coupons.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                  <span className="text-[10px] text-slate-500 font-bold">Available coupons (tap to apply):</span>
+                                  {paymentConfig.public_coupons.map((cp: any) => {
+                                    const isApplied = appliedCoupon?.code === cp.code;
+                                    return (
                                       <button
-                                        key={idx}
+                                        key={cp.code}
                                         type="button"
-                                        onClick={() => {
-                                          setCouponInput(cp.code);
-                                          setAppliedCoupon(cp);
-                                          toast.success(`Applied promo code ${cp.code}!`);
-                                        }}
-                                        className="rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-mono font-bold text-amber-800 hover:bg-amber-100 transition-all cursor-pointer"
+                                        disabled={checkingCoupon || isApplied}
+                                        onClick={() => handleApplyCoupon(cp.code)}
+                                        className={`rounded-md border px-2 py-0.5 text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                                          isApplied ? "border-emerald-400 bg-emerald-50 text-emerald-800" : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                                        }`}
                                       >
-                                        {cp.code} ({cp.type === "percentage" ? `${cp.value}% Off` : `₹${cp.value} Off`})
+                                        🏷️ {cp.code} ({cp.type === "percentage" ? `${cp.value}% Off` : `₹${Number(cp.value).toLocaleString("en-IN")} Off`}){isApplied ? " ✓" : ""}
                                       </button>
-                                    ))}
-                                  </div>
-                                );
-                              })()}
+                                    );
+                                  })}
+                                </div>
+                              )}
+                              {appliedCoupon && (
+                                <p className="text-[11px] text-emerald-700 font-bold flex items-center gap-2">
+                                  Coupon {appliedCoupon.code} applied.
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAppliedCoupon(null);
+                                      setCouponInput("");
+                                    }}
+                                    className="text-rose-600 underline cursor-pointer"
+                                  >
+                                    Remove
+                                  </button>
+                                </p>
+                              )}
                             </div>
+                            )}
                           </div>
                         );
                       })()}

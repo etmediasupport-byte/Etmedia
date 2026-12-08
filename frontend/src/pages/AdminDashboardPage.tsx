@@ -463,6 +463,32 @@ export const isDelegateGrantedFree = (r: any): boolean => {
   );
 };
 
+/** The coupon code a delegate used, or "" when coupon_applied holds a note (Free Pass, Motivation: ..., Admin Approved). */
+export const couponCodeOf = (r: any): string => {
+  const raw = String(r?.coupon_applied || "").trim();
+  if (!raw) return "";
+  const up = raw.toUpperCase();
+  if (!/^[A-Z0-9_-]{3,30}$/.test(up)) return "";
+  if (["FREE", "FREEPASS", "FREE_PASS", "NONE", "NULL", "N/A"].includes(up)) return "";
+  return up;
+};
+
+/** Small badge with the coupon a delegate used and the discount it gave. */
+export const CouponBadge = ({ r }: { r: any }) => {
+  const code = couponCodeOf(r);
+  if (!code) return null;
+  const discount = Number(r?.discount_amount) || 0;
+  return (
+    <span
+      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-800/80 whitespace-nowrap"
+      title={discount > 0 ? `Coupon ${code} applied: saved ₹${discount.toLocaleString("en-IN")}` : `Coupon ${code} applied`}
+    >
+      🏷️ {code}
+      {discount > 0 && <span className="font-bold normal-case">(-₹{discount.toLocaleString("en-IN")})</span>}
+    </span>
+  );
+};
+
 export const isDelegatePendingReview = (r: any): boolean => {
   if (!r || isDelegatePaid(r) || isDelegateGrantedFree(r)) return false;
   const pStatus = (r.payment_status || "").toString().toLowerCase().trim();
@@ -1141,10 +1167,7 @@ export default function AdminDashboardPage() {
     speaker_seats: 10,
     sponsor_seats: 10,
     coupons_enabled: true,
-    coupons: [
-      { id: "cp-1", code: "EARLY50", type: "percentage", value: 20, usageLimit: 50, expiryDate: "2026-12-31", status: "Active" },
-      { id: "cp-2", code: "CXO2026", type: "flat", value: 1000, usageLimit: 100, expiryDate: "2026-12-31", status: "Active" },
-    ],
+    coupons: [],
     payment_required: true,
     online_payment_enabled: true,
     offline_payment_enabled: true,
@@ -1999,7 +2022,9 @@ export default function AdminDashboardPage() {
     const onEventPaymentUpdate = (data: any) => {
       console.log("[Socket.IO] Realtime event payment update received:", data);
       if (data && data.payment) {
-        const pay = data.payment;
+        // The broadcast has no coupon codes (it goes to every visitor); keep the admin's own copy,
+        // the full list is fetched again just below.
+        const { coupons: _publicCoupons, has_active_coupons: _hasActive, ...pay } = data.payment;
         setEventPayments((prev) => {
           const updated = [...prev];
           const idx = updated.findIndex((p) => p.id === pay.id || p.event_id === pay.event_id || (p.event_slug && p.event_slug === pay.event_slug));
@@ -2461,6 +2486,31 @@ export default function AdminDashboardPage() {
   // --- EVENT PAYMENT MANAGEMENT HANDLERS ---
   const [paymentModalTab, setPaymentModalTab] = useState<"general" | "plans" | "coupons" | "awards" | "team_awards" | "org_awards" | "poster">("general");
   const [previewTierModalConfig, setPreviewTierModalConfig] = useState<EventPaymentConfig | null>(null);
+  // How many confirmed registrations used each coupon of the event being edited
+  const [couponUsage, setCouponUsage] = useState<Record<string, number>>({});
+  // Registrations that applied each coupon (paid or not yet)
+  const [couponUsers, setCouponUsers] = useState<Record<string, any[]>>({});
+  useEffect(() => {
+    if (paymentModalTab !== "coupons" || !paymentForm?.event_id) return;
+    const token = localStorage.getItem("etmedia_admin_token") || localStorage.getItem("et_admin_token");
+    if (!token) return;
+    let alive = true;
+    fetch(`/api/admin/coupon-usage/${encodeURIComponent(paymentForm.event_id)}?_t=${Date.now()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (alive && d?.success && d.usage) {
+          setCouponUsage(d.usage);
+          setCouponUsers(d.users || {});
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [paymentModalTab, paymentForm?.event_id]);
   const [newAwardCatInput, setNewAwardCatInput] = useState("");
   const [newTeamAwardCatInput, setNewTeamAwardCatInput] = useState("");
   const [newOrgAwardCatInput, setNewOrgAwardCatInput] = useState("");
@@ -2520,10 +2570,7 @@ export default function AdminDashboardPage() {
       speaker_seats: 10,
       sponsor_seats: 10,
       coupons_enabled: true,
-      coupons: [
-        { id: "cp-1", code: "EARLY50", type: "percentage", value: 20, usageLimit: 50, expiryDate: "2026-12-31", status: "Active" },
-        { id: "cp-2", code: "CXO2026", type: "flat", value: 1000, usageLimit: 100, expiryDate: "2026-12-31", status: "Active" },
-      ],
+      coupons: [],
       payment_required: true,
       online_payment_enabled: true,
       offline_payment_enabled: true,
@@ -2662,6 +2709,34 @@ export default function AdminDashboardPage() {
       toast.error(seatsVal.error);
       return;
     }
+    // Coupons: each needs a unique code and a sensible value
+    const couponList: any[] = Array.isArray(paymentForm.coupons) ? paymentForm.coupons : [];
+    const seenCodes = new Set<string>();
+    for (const cp of couponList) {
+      const code = String(cp?.code || "").trim().toUpperCase();
+      if (!code) {
+        toast.error("Every coupon needs a code. Remove empty coupons or fill in the code.");
+        setPaymentModalTab("coupons");
+        return;
+      }
+      if (!/^[A-Z0-9_-]{3,30}$/.test(code)) {
+        toast.error(`Coupon "${code}": use 3-30 letters, numbers, - or _ (no spaces).`);
+        setPaymentModalTab("coupons");
+        return;
+      }
+      if (seenCodes.has(code)) {
+        toast.error(`Coupon "${code}" is added twice.`);
+        setPaymentModalTab("coupons");
+        return;
+      }
+      seenCodes.add(code);
+      const v = Number(cp?.value);
+      if (!(v > 0) || (cp?.type === "percentage" && v > 100)) {
+        toast.error(`Coupon "${code}": ${cp?.type === "percentage" ? "percentage must be between 1 and 100" : "amount must be more than 0"}.`);
+        setPaymentModalTab("coupons");
+        return;
+      }
+    }
     setPaymentSaving(true);
     try {
       const url = editingPaymentConfig
@@ -2670,6 +2745,14 @@ export default function AdminDashboardPage() {
       const method = editingPaymentConfig ? "PUT" : "POST";
       const payloadToSave = {
         ...paymentForm,
+        coupons: couponList.map((cp: any) => ({
+          ...cp,
+          code: String(cp.code).trim().toUpperCase(),
+          type: cp.type === "flat" ? "flat" : "percentage",
+          value: Number(cp.value) || 0,
+          usageLimit: Math.max(0, Math.floor(Number(cp.usageLimit) || 0)),
+          status: cp.status === "Inactive" ? "Inactive" : "Active",
+        })),
         award_nomination_fee: paymentForm.award_nomination_pricing_mode === "free" ? 0 : (paymentForm.award_nomination_fee === "" || paymentForm.award_nomination_fee === undefined ? 10000 : Number(paymentForm.award_nomination_fee)),
         free_award_nomination_fee: paymentForm.free_award_nomination_pricing_mode === "free" ? 0 : (paymentForm.free_award_nomination_fee === "" || paymentForm.free_award_nomination_fee === undefined ? 5000 : Number(paymentForm.free_award_nomination_fee)),
         team_award_nomination_fee: paymentForm.team_award_nomination_pricing_mode === "free" ? 0 : (paymentForm.team_award_nomination_fee === "" || paymentForm.team_award_nomination_fee === undefined ? 15000 : Number(paymentForm.team_award_nomination_fee)),
@@ -4181,6 +4264,8 @@ export default function AdminDashboardPage() {
         "Pass Category": del.pass_name || del.registration_category || "Delegate Pass",
         "Payment Status": del.payment_status || "Approved",
         "Payment Amount (INR)": Number(del.payment_amount) || 0,
+        "Coupon Code": couponCodeOf(del) || "None",
+        "Coupon Discount (INR)": couponCodeOf(del) ? Number(del.discount_amount) || 0 : 0,
         "Gate Attendance Status": isPresent ? "PRESENT (CHECKED-IN)" : "ABSENT (PENDING SCAN)",
         "Gate Check-In Time": del.checked_in_at
           ? new Date(del.checked_in_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
@@ -10490,6 +10575,7 @@ export default function AdminDashboardPage() {
                               <span className="inline-block rounded px-1.5 py-0.2 text-[10px] font-bold uppercase tracking-wider bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200/80 dark:border-purple-800/80">
                                 {reg.pass_name || reg.registration_category || "Delegate Pass"}
                               </span>
+                              <CouponBadge r={reg} />
                               {(reg.award_nomination === "Yes" || (reg.award_category && reg.award_category.trim()) || Number(reg.award_nomination_fee) > 0) && (
                                 <span
                                   className={`inline-block rounded px-1.5 py-0.2 text-[10px] font-bold border ${
@@ -11112,6 +11198,7 @@ export default function AdminDashboardPage() {
                                 <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-bold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
                                   {delegate.pass_name || delegate.registration_category || "Delegate Pass"}
                                 </span>
+                                <CouponBadge r={delegate} />
                               </td>
 
                               <td className="p-3">
@@ -11665,6 +11752,7 @@ export default function AdminDashboardPage() {
                             <span className="inline-block rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider whitespace-nowrap bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/80">
                               {reg.pass_name || reg.registration_category || "Executive Delegate"}
                             </span>
+                            <CouponBadge r={reg} />
                           </td>
 
                           {/* Payment & Source */}
@@ -12384,6 +12472,7 @@ export default function AdminDashboardPage() {
                                   <span className="inline-block px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 truncate max-w-[120px]" title={del.pass_name || del.registration_category || "Delegate Pass"}>
                                     {del.pass_name || del.registration_category || "Delegate Pass"}
                                   </span>
+                                  <CouponBadge r={del} />
                                 </td>
 
                                 {/* Gate Status */}
@@ -22970,6 +23059,7 @@ export default function AdminDashboardPage() {
                                   <span className="inline-block mt-0.5 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[9px] font-mono font-medium text-slate-500 dark:text-slate-400 truncate max-w-[130px]">
                                     {reg.pass_name || reg.registration_category || "VIP Delegate"}
                                   </span>
+                                  <CouponBadge r={reg} />
                                 </td>
 
                                 {/* Gate Attendance */}
@@ -24126,6 +24216,7 @@ export default function AdminDashboardPage() {
                               <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200/80 dark:border-purple-800/80 truncate max-w-[120px]" title={item.pass_name || item.registration_category || "Delegate Pass"}>
                                 {item.pass_name || item.registration_category || "Delegate Pass"}
                               </span>
+                              <CouponBadge r={item} />
                             </div>
                           </td>
 
@@ -25788,102 +25879,219 @@ export default function AdminDashboardPage() {
                     )}
                   </div>
 
-                  {/* COUPONS & PROMO CODES */}
+                  {/* COUPONS & PROMO CODES: the only codes buyers can use for this event */}
                   <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-                    <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
                       <h4 className="text-xs font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-2">
                         <Tag className="h-4 w-4 text-amber-600" />
-                        <span>Dynamic Coupon Codes</span>
+                        <span>Coupon Codes</span>
                       </h4>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const currentCoupons = Array.isArray(paymentForm.coupons) ? paymentForm.coupons : [];
-                          setPaymentForm({
-                            ...paymentForm,
-                            coupons: [
-                              ...currentCoupons,
-                              {
-                                id: `cp-${Date.now()}`,
-                                code: `PROMO${Math.floor(Math.random() * 900 + 100)}`,
-                                type: "percentage",
-                                value: 15,
-                                usageLimit: 50,
-                                expiryDate: "2026-12-31",
-                                status: "Active",
-                              },
-                            ],
-                          });
-                        }}
-                        className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100"
-                      >
-                        + Add Coupon Code
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={!!paymentForm.coupons_enabled}
+                            onChange={(e) => setPaymentForm({ ...paymentForm, coupons_enabled: e.target.checked })}
+                            className="h-4 w-4 accent-amber-600"
+                          />
+                          Coupons on for this event
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const currentCoupons = Array.isArray(paymentForm.coupons) ? paymentForm.coupons : [];
+                            setPaymentForm({
+                              ...paymentForm,
+                              coupons: [
+                                ...currentCoupons,
+                                {
+                                  id: `cp-${Date.now()}`,
+                                  code: "",
+                                  type: "percentage",
+                                  value: 10,
+                                  usageLimit: 0,
+                                  expiryDate: paymentForm.event_start_date || "",
+                                  status: "Active",
+                                },
+                              ],
+                            });
+                          }}
+                          className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100"
+                        >
+                          + Add Coupon Code
+                        </button>
+                      </div>
                     </div>
 
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      Only the coupons listed here work on the registration page, and only while "Coupons on" is ticked.
+                      Codes are never shown to visitors: share them yourself (email, WhatsApp, partners).
+                      Usage limit 0 = unlimited. A coupon stops working after its expiry date, when it is Inactive, or when it reaches its limit.
+                    </p>
+
+                    {(Array.isArray(paymentForm.coupons) ? paymentForm.coupons : []).length === 0 && (
+                      <div className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-center text-xs text-slate-500">
+                        No coupons yet. The coupon box is hidden on the registration page until you add one.
+                      </div>
+                    )}
+
                     <div className="space-y-2">
-                      {(Array.isArray(paymentForm.coupons) ? paymentForm.coupons : []).map((cp: any, idx: number) => (
-                        <div key={idx} className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5">
-                          <input
-                            type="text"
-                            value={cp.code}
-                            onChange={(e) => {
-                              const updated = [...(paymentForm.coupons as any[])];
-                              updated[idx].code = e.target.value.toUpperCase();
-                              setPaymentForm({ ...paymentForm, coupons: updated });
-                            }}
-                            placeholder="CODE"
-                            className="w-28 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-mono font-bold uppercase text-slate-900"
-                          />
-
-                          <select
-                            value={cp.type}
-                            onChange={(e) => {
-                              const updated = [...(paymentForm.coupons as any[])];
-                              updated[idx].type = e.target.value;
-                              setPaymentForm({ ...paymentForm, coupons: updated });
-                            }}
-                            className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold text-slate-700"
-                          >
-                            <option value="percentage">Percentage (%)</option>
-                            <option value="flat">Flat Amount (₹)</option>
-                          </select>
-
-                          <input
-                            type="number"
-                            value={cp.value}
-                            onChange={(e) => {
-                              const updated = [...(paymentForm.coupons as any[])];
-                              updated[idx].value = Number(e.target.value);
-                              setPaymentForm({ ...paymentForm, coupons: updated });
-                            }}
-                            placeholder="Value"
-                            className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold text-slate-900"
-                          />
-
-                          <input
-                            type="date"
-                            value={cp.expiryDate || ""}
-                            onChange={(e) => {
-                              const updated = [...(paymentForm.coupons as any[])];
-                              updated[idx].expiryDate = e.target.value;
-                              setPaymentForm({ ...paymentForm, coupons: updated });
-                            }}
-                            className="rounded-lg border border-slate-300 px-2 py-1 text-xs text-slate-700"
-                          />
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const updated = (paymentForm.coupons as any[]).filter((_, i) => i !== idx);
-                              setPaymentForm({ ...paymentForm, coupons: updated });
-                            }}
-                            className="ml-auto text-rose-600 font-bold hover:text-rose-700 text-xs px-2"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      ))}
+                      {(Array.isArray(paymentForm.coupons) ? paymentForm.coupons : []).map((cp: any, idx: number) => {
+                        const updateCoupon = (patch: any) => {
+                          const updated = (paymentForm.coupons as any[]).map((c: any, i: number) => (i === idx ? { ...c, ...patch } : c));
+                          setPaymentForm({ ...paymentForm, coupons: updated });
+                        };
+                        const code = String(cp.code || "").trim().toUpperCase();
+                        const used = couponUsage[code] || 0;
+                        const limit = Number(cp.usageLimit) || 0;
+                        const today = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+                        const expired = /^\d{4}-\d{2}-\d{2}$/.test(String(cp.expiryDate || "")) && String(cp.expiryDate) < today;
+                        const usedUp = limit > 0 && used >= limit;
+                        const live = !!paymentForm.coupons_enabled && cp.status !== "Inactive" && !expired && !usedUp;
+                        return (
+                          <div key={cp.id || idx} className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-2">
+                            <div className="flex flex-wrap items-end gap-2">
+                              <label className="text-[10px] font-bold uppercase text-slate-500">
+                                Code
+                                <input
+                                  type="text"
+                                  value={cp.code}
+                                  onChange={(e) => updateCoupon({ code: e.target.value.toUpperCase().replace(/\s+/g, "") })}
+                                  placeholder="e.g. HRVIP20"
+                                  className="mt-0.5 block w-32 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-mono font-bold uppercase text-slate-900"
+                                />
+                              </label>
+                              <label className="text-[10px] font-bold uppercase text-slate-500">
+                                Type
+                                <select
+                                  value={cp.type}
+                                  onChange={(e) => updateCoupon({ type: e.target.value })}
+                                  className="mt-0.5 block rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold text-slate-700"
+                                >
+                                  <option value="percentage">Percentage (%)</option>
+                                  <option value="flat">Flat Amount (₹)</option>
+                                </select>
+                              </label>
+                              <label className="text-[10px] font-bold uppercase text-slate-500">
+                                {cp.type === "percentage" ? "Off (%)" : "Off (₹)"}
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={cp.type === "percentage" ? 100 : undefined}
+                                  value={cp.value}
+                                  onChange={(e) => updateCoupon({ value: e.target.value === "" ? "" : Number(e.target.value) })}
+                                  className="mt-0.5 block w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold text-slate-900"
+                                />
+                              </label>
+                              <label className="text-[10px] font-bold uppercase text-slate-500">
+                                Usage limit
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={cp.usageLimit ?? 0}
+                                  onChange={(e) => updateCoupon({ usageLimit: e.target.value === "" ? 0 : Number(e.target.value) })}
+                                  className="mt-0.5 block w-20 rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold text-slate-900"
+                                />
+                              </label>
+                              <label className="text-[10px] font-bold uppercase text-slate-500">
+                                Expires on
+                                <input
+                                  type="date"
+                                  value={cp.expiryDate || ""}
+                                  onChange={(e) => updateCoupon({ expiryDate: e.target.value })}
+                                  className="mt-0.5 block rounded-lg border border-slate-300 px-2 py-1 text-xs text-slate-700"
+                                />
+                              </label>
+                              <label className="text-[10px] font-bold uppercase text-slate-500">
+                                Status
+                                <select
+                                  value={cp.status === "Inactive" ? "Inactive" : "Active"}
+                                  onChange={(e) => updateCoupon({ status: e.target.value })}
+                                  className="mt-0.5 block rounded-lg border border-slate-300 px-2 py-1 text-xs font-bold text-slate-700"
+                                >
+                                  <option value="Active">Active</option>
+                                  <option value="Inactive">Inactive</option>
+                                </select>
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (used > 0 && !window.confirm(`${code} was used by ${used} registration(s). Remove it anyway? (Setting it Inactive keeps the record.)`)) return;
+                                  const updated = (paymentForm.coupons as any[]).filter((_: any, i: number) => i !== idx);
+                                  setPaymentForm({ ...paymentForm, coupons: updated });
+                                }}
+                                className="ml-auto text-rose-600 font-bold hover:text-rose-700 text-xs px-2 py-1"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                              <span
+                                className={`rounded-full px-2 py-0.5 font-bold ${live ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}
+                              >
+                                {live
+                                  ? "Working"
+                                  : !paymentForm.coupons_enabled
+                                    ? "Off (coupons switched off)"
+                                    : cp.status === "Inactive"
+                                      ? "Off (Inactive)"
+                                      : expired
+                                        ? "Off (expired)"
+                                        : "Off (limit reached)"}
+                              </span>
+                              <span className="text-slate-500 font-medium">
+                                Used: {used}
+                                {limit > 0 ? ` / ${limit}` : " (no limit)"}
+                              </span>
+                            </div>
+                            {(couponUsers[code] || []).length > 0 && (
+                              <details className="rounded-lg border border-amber-200 bg-amber-50/50 p-2 text-[11px]">
+                                <summary className="cursor-pointer font-bold text-amber-900">
+                                  Applied by {(couponUsers[code] || []).length} registration(s): {(couponUsers[code] || []).filter((u: any) => u.confirmed).length} confirmed,{" "}
+                                  {(couponUsers[code] || []).filter((u: any) => !u.confirmed).length} not paid yet
+                                </summary>
+                                <div className="mt-2 max-h-56 overflow-y-auto">
+                                  <table className="w-full text-left">
+                                    <thead>
+                                      <tr className="text-[10px] uppercase text-slate-500">
+                                        <th className="py-1 pr-2">Name</th>
+                                        <th className="py-1 pr-2">Email / Company</th>
+                                        <th className="py-1 pr-2">Pass</th>
+                                        <th className="py-1 pr-2 text-right">Saved</th>
+                                        <th className="py-1 pr-2 text-right">Paid</th>
+                                        <th className="py-1">Status</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {(couponUsers[code] || []).map((u: any) => (
+                                        <tr key={u.id} className="border-t border-amber-100 align-top">
+                                          <td className="py-1 pr-2 font-bold text-slate-900">{u.name || "—"}</td>
+                                          <td className="py-1 pr-2 text-slate-600">
+                                            {u.email || "—"}
+                                            {u.organization ? <span className="block text-[10px] text-slate-500">{u.organization}</span> : null}
+                                          </td>
+                                          <td className="py-1 pr-2 text-slate-600">{u.pass_name || "—"}</td>
+                                          <td className="py-1 pr-2 text-right font-mono text-emerald-700">
+                                            {Number(u.discount_amount) > 0 ? `₹${Number(u.discount_amount).toLocaleString("en-IN")}` : "—"}
+                                          </td>
+                                          <td className="py-1 pr-2 text-right font-mono">₹{(Number(u.payment_amount) || 0).toLocaleString("en-IN")}</td>
+                                          <td className="py-1">
+                                            <span
+                                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${u.confirmed ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}
+                                            >
+                                              {u.confirmed ? "Confirmed" : u.payment_status || u.status || "Pending"}
+                                            </span>
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </details>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
