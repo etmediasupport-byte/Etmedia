@@ -2487,6 +2487,22 @@ export default function AdminDashboardPage() {
   const [paymentModalTab, setPaymentModalTab] = useState<"general" | "plans" | "coupons" | "awards" | "team_awards" | "org_awards" | "poster">("general");
   const [previewTierModalConfig, setPreviewTierModalConfig] = useState<EventPaymentConfig | null>(null);
   // How many confirmed registrations used each coupon of the event being edited
+  // Read-only check that the server's Razorpay keys work
+  const [gatewayCheck, setGatewayCheck] = useState<{ loading: boolean; result: any | null }>({ loading: false, result: null });
+  const handleCheckPaymentGateway = async () => {
+    const token = localStorage.getItem("etmedia_admin_token") || localStorage.getItem("et_admin_token");
+    setGatewayCheck({ loading: true, result: null });
+    try {
+      const r = await fetch(`/api/admin/payment-gateway/check?_t=${Date.now()}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        cache: "no-store",
+      });
+      const d = await r.json();
+      setGatewayCheck({ loading: false, result: d?.success ? d : { ok: false, message: d?.message || "Could not run the check." } });
+    } catch {
+      setGatewayCheck({ loading: false, result: { ok: false, message: "Could not reach the server to run the check." } });
+    }
+  };
   const [couponUsage, setCouponUsage] = useState<Record<string, number>>({});
   // Registrations that applied each coupon (paid or not yet)
   const [couponUsers, setCouponUsers] = useState<Record<string, any[]>>({});
@@ -9379,8 +9395,32 @@ export default function AdminDashboardPage() {
                       <Download className="h-4 w-4 text-cyan-600" />
                       <span>Export Payments</span>
                     </button>
+                    <button
+                      onClick={handleCheckPaymentGateway}
+                      disabled={gatewayCheck.loading}
+                      className="flex items-center gap-2 rounded-2xl border border-slate-300 bg-slate-50 px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-all cursor-pointer disabled:opacity-60"
+                    >
+                      <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                      <span>{gatewayCheck.loading ? "Checking..." : "Check Payment Gateway"}</span>
+                    </button>
                   </div>
                 </div>
+
+                {gatewayCheck.result && (
+                  <div
+                    className={`rounded-2xl px-4 py-3 text-xs font-semibold ${
+                      gatewayCheck.result.ok ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-800"
+                    }`}
+                  >
+                    {gatewayCheck.result.ok ? "✅ " : "⚠️ "}
+                    {gatewayCheck.result.message}
+                    {gatewayCheck.result.keyId ? (
+                      <span className="ml-2 font-mono text-[11px] opacity-70">
+                        Key: {gatewayCheck.result.keyId} · mode: {gatewayCheck.result.mode}
+                      </span>
+                    ) : null}
+                  </div>
+                )}
 
                 {/* 4 KPI SUMMARY CARDS */}
                 {(() => {

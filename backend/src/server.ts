@@ -37,10 +37,23 @@ function unescapeHtmlText(value: any): any {
 }
 
 // Razorpay SDK Credentials & Instance Initialization
-const razorpayKeyId = (process.env.RAZORPAY_KEY_ID || "").trim();
-const razorpayKeySecret = (process.env.RAZORPAY_KEY_SECRET || "").trim();
+// Hosting panels sometimes keep the quotes typed around a value ("rzp_live_..."): drop them and spaces
+const cleanEnvValue = (v: any) => String(v || "").trim().replace(/^(['"])(.*)\1$/, "$2").trim();
+const razorpayKeyId = cleanEnvValue(process.env.RAZORPAY_KEY_ID);
+const razorpayKeySecret = cleanEnvValue(process.env.RAZORPAY_KEY_SECRET);
 if (!razorpayKeyId || !razorpayKeySecret) {
   warnMissingEnv("RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET", "Online payments are disabled until it is set.");
+} else if (!/^rzp_(live|test)_/.test(razorpayKeyId)) {
+  console.warn("[Razorpay] RAZORPAY_KEY_ID does not look like a Razorpay key id (expected rzp_live_... or rzp_test_...).");
+}
+
+/** Readable details of a Razorpay API error (the SDK rejects with { statusCode, error: { code, description } }). */
+function razorpayErrorInfo(err: any): { status: number; code: string; description: string; isAuth: boolean } {
+  const status = Number(err?.statusCode) || 0;
+  const code = String(err?.error?.code || err?.code || "");
+  const description = String(err?.error?.description || err?.message || "Unknown payment gateway error");
+  const isAuth = status === 401 || /authentication failed|invalid api key|key_id/i.test(description);
+  return { status, code, description, isAuth };
 }
 
 const razorpayClient: any = razorpayKeyId && razorpayKeySecret
@@ -1896,7 +1909,8 @@ app.use((req, res, next) => {
   (res as any).json = (body: any) => {
     // Admin routes are behind authenticateAdmin, so admins still see real error details
     const isAdminRoute = req.path.startsWith("/api/admin/") && req.path !== "/api/admin/login";
-    if (res.statusCode >= 500 && !isAdminRoute && body && typeof body === "object" && process.env.NODE_ENV !== "development") {
+    // res.locals.publicErrorMessage marks messages written for buyers on purpose (no internal details)
+    if (res.statusCode >= 500 && !isAdminRoute && !res.locals.publicErrorMessage && body && typeof body === "object" && process.env.NODE_ENV !== "development") {
       if (typeof body.message === "string") {
         console.error(`[API ${res.statusCode}] ${req.method} ${req.path}: ${body.message}`);
         body = { ...body, message: "Something went wrong on our side. Please try again shortly." };
@@ -3864,7 +3878,26 @@ app.post("/api/payments/create-order", async (req, res) => {
       notes: regRef ? { registration_id: regRef } : undefined,
     };
 
-    const order = await razorpayClient.orders.create(options);
+    let order: any;
+    try {
+      order = await razorpayClient.orders.create(options);
+    } catch (rzpErr: any) {
+      // Razorpay refused the order: log the real reason and tell the buyer something useful
+      const info = razorpayErrorInfo(rzpErr);
+      console.error(
+        `[Razorpay] Order creation refused (HTTP ${info.status || "?"} ${info.code}): ${info.description}` +
+          (info.isAuth
+            ? " -> RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET on the server are wrong or from different modes (live vs test)."
+            : "")
+      );
+      res.locals.publicErrorMessage = true;
+      return res.status(502).json({
+        success: false,
+        message: info.isAuth
+          ? "Online payment is not available right now because of a payment gateway setup issue on our side. Please contact registration@executivetalksmedia.in and we will help you complete your registration."
+          : `The payment gateway could not start this payment: ${info.description}`,
+      });
+    }
     console.log(`[Razorpay] Created order ${order.id} for amount ₹${amount}`);
     return res.json({
       success: true,
@@ -7638,6 +7671,37 @@ app.post("/api/admin/registrations/:id/resend-email", authenticateAdmin, handleA
 
 // Admin recovery tool: re-check a stuck payment with Razorpay and confirm the registration if it is genuine.
 // Body: { paymentId?: "pay_..." }. Without a payment id, the registration's saved payment / order is used.
+// GET /api/admin/payment-gateway/check - read-only check that the server's Razorpay keys work
+// (lists one order; creates nothing). Shows the mode and a masked key id, never the secret.
+app.get("/api/admin/payment-gateway/check", authenticateAdmin, requireRole(FULL_ADMIN_ROLES), async (_req, res) => {
+  const mode = razorpayKeyId.startsWith("rzp_live_") ? "live" : razorpayKeyId.startsWith("rzp_test_") ? "test" : "unknown";
+  const maskedKeyId = razorpayKeyId ? `${razorpayKeyId.slice(0, 9)}…${razorpayKeyId.slice(-4)}` : "";
+  if (!razorpayClient) {
+    return res.json({
+      success: true,
+      ok: false,
+      mode,
+      keyId: maskedKeyId,
+      message: "RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are not set on the server, so online payments are off.",
+    });
+  }
+  try {
+    await razorpayClient.orders.all({ count: 1 });
+    return res.json({ success: true, ok: true, mode, keyId: maskedKeyId, message: `Razorpay is connected (${mode} mode).` });
+  } catch (err: any) {
+    const info = razorpayErrorInfo(err);
+    return res.json({
+      success: true,
+      ok: false,
+      mode,
+      keyId: maskedKeyId,
+      message: info.isAuth
+        ? "Razorpay rejected the server's keys (authentication failed). Check RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in the hosting environment: both from the same Razorpay account and mode, no quotes or spaces, then restart the app."
+        : `Razorpay error: ${info.description}`,
+    });
+  }
+});
+
 app.post("/api/admin/registrations/:id/reverify-payment", authenticateAdmin, requireRole(FULL_ADMIN_ROLES), async (req, res) => {
   try {
     if (!razorpayClient) {
