@@ -37,15 +37,16 @@ if (fs.existsSync(frontendDist)) {
     fs.rmSync(tempUploads, { recursive: true, force: true });
   }
 
-  const fontsSource = path.resolve(__dirname, "fonts");
-  const fontsDist = path.resolve(__dirname, "dist/fonts");
-  if (fs.existsSync(fontsSource)) {
-    fs.mkdirSync(fontsDist, { recursive: true });
-    fs.cpSync(fontsSource, fontsDist, { recursive: true, force: true });
-    console.log("✅ [Build Sync] Synced fonts to backend/dist/fonts");
-  }
-
   console.log("✅ [Build Sync] Successfully updated backend/public with latest frontend production build!");
 } else {
-  console.error("❌ [Build Sync] Error: ../frontend/dist directory does not exist!");
+  console.log("[Build Sync] ../frontend/dist not found: keeping the frontend build committed in public/");
+}
+
+// Fonts for server-side poster rendering: needed with or without a frontend build
+const fontsSource = path.resolve(__dirname, "fonts");
+const fontsDist = path.resolve(__dirname, "dist/fonts");
+if (fs.existsSync(fontsSource)) {
+  fs.mkdirSync(fontsDist, { recursive: true });
+  fs.cpSync(fontsSource, fontsDist, { recursive: true, force: true });
+  console.log("✅ [Build Sync] Synced fonts to backend/dist/fonts");
 }
